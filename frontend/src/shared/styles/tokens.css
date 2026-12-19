@@ -1,0 +1,51 @@
+:root {
+  /* Colour tokens */
+  --color-ink: #14213D;
+  --color-text-muted: #5B6678;
+  --color-primary: #1B4F8F;
+  --color-primary-hover: #153F73;
+  --color-primary-soft: #E8EFF8;
+  --color-bg: #F5F6F8;
+  --color-surface: #FFFFFF;
+  --color-border: #DDE1E7;
+  --color-border-strong: #B8C0CC;
+  --color-paid: #177245;
+  --color-paid-bg: #E6F4EC;
+  --color-failed: #B3261E;
+  --color-failed-bg: #FBEAE8;
+  --color-pending: #9A5B00;
+  --color-pending-bg: #FDF1DC;
+  --color-accent: #E8A317;
+
+  /* Typography */
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-customer-body: 16px;
+  --text-customer-label: 14px;
+  --text-customer-section: 20px;
+  --text-customer-page: 24px;
+  --text-customer-total: 32px;
+
+  --text-admin-body: 14px;
+  --text-admin-label: 12px;
+  --text-admin-section: 16px;
+  --text-admin-page: 20px;
+
+  /* Spacing scale (8px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Shape & elevation */
+  --radius-base: 6px;
+  --radius-modal: 10px;
+  --shadow-modal: 0 12px 32px rgba(20, 33, 61, 0.14);
+
+  /* Motion */
+  --transition-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
+}
