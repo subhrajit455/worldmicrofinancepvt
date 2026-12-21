@@ -7,3 +7,5 @@ export { Modal } from './Modal.jsx';
 export { Spinner } from './Spinner.jsx';
 export { EmptyState } from './EmptyState.jsx';
 export { ToastProvider, useToast } from './Toast.jsx';
+export { BrandMark } from './BrandMark.jsx';
+export { OtpCodeInput } from './OtpCodeInput.jsx';

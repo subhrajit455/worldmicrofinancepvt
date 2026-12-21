@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Button, Card, Input, Modal, useToast } from '../../shared/components/ui/index.js';
-import { OtpCodeInput } from '../components/forms/OtpCodeInput.jsx';
+import { OtpCodeInput } from '../../shared/components/ui/index.js';
 import * as authService from '../services/authService.js';
 import { useAuthStore } from '../store/authStore.js';
 

@@ -1,7 +1,13 @@
 import { httpClient } from '../../shared/services/httpClient.js';
 
 export function getApiErrorMessage(err, fallback = 'Something went wrong. Please try again.') {
-  return err?.response?.data?.error?.message || fallback;
+  if (err?.response?.data?.error?.message) {
+    return err.response.data.error.message;
+  }
+  if (!err?.response && err?.message) {
+    return err.message;
+  }
+  return fallback;
 }
 
 export async function login({ email, password }) {

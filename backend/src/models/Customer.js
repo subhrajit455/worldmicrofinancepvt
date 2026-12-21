@@ -69,5 +69,6 @@ const customerSchema = new mongoose.Schema(
 customerSchema.index({ phone: 1 });
 customerSchema.index({ name: 'text' });
 customerSchema.index({ createdAt: -1 });
+customerSchema.index({ isActive: 1, createdAt: -1 });
 
 export const Customer = mongoose.model('Customer', customerSchema);

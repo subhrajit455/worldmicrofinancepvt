@@ -16,7 +16,7 @@ const router = Router();
 
 router.use(asyncHandler(authAdmin));
 
-router.get('/settings', asyncHandler(chargeController.getSettings));
+router.get('/settings', validate(), asyncHandler(chargeController.getSettings));
 
 router.put(
   '/settings',

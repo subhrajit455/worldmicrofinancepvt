@@ -1,15 +1,32 @@
+import { z } from 'zod';
 import { AppError } from '../utils/appError.js';
 
-export function validate(schemas) {
+const emptyStrict = z.object({}).strict();
+
+function normalizeInput(value) {
+  if (value === undefined || value === null) {
+    return {};
+  }
+  if (typeof value === 'object' && Object.getPrototypeOf(value) === null) {
+    return { ...value };
+  }
+  return value;
+}
+
+export function validate(schemas = {}) {
+  const { rawBody = false } = schemas;
+
   return function validateRequest(req, _res, next) {
     const details = [];
 
     for (const target of ['params', 'query', 'body']) {
-      const schema = schemas[target];
-      if (!schema) {
+      if (target === 'body' && rawBody) {
         continue;
       }
-      const parsed = schema.safeParse(req[target]);
+      const schema = schemas[target] || emptyStrict;
+      const input =
+        target === 'body' ? normalizeInput(req[target]) : req[target];
+      const parsed = schema.safeParse(input);
       if (!parsed.success) {
         for (const issue of parsed.error.issues) {
           details.push({

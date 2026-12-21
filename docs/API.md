@@ -23,7 +23,7 @@ Query params: `page` (default 1), `limit` (default 25, maximum 100).
 
 **Status codes:** 200 OK, 201 created, 400 validation or business error, 401 not signed in, 403 not allowed, 404 not found, 409 conflict, 429 rate limited, 500 unexpected.
 
-**Error codes:** `VALIDATION_ERROR`, `UNAUTHENTICATED`, `FORBIDDEN`, `PASSWORD_CHANGE_REQUIRED`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `INVALID_OTP`, `SESSION_EXPIRED`, `NOT_ELIGIBLE`, `ORDER_FAILED`, `PAID_LOCKED`, `INTERNAL_ERROR`.
+**Error codes:** `VALIDATION_ERROR`, `UNAUTHENTICATED`, `FORBIDDEN`, `PASSWORD_CHANGE_REQUIRED`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `INVALID_OTP`, `SESSION_EXPIRED`, `NOT_ELIGIBLE`, `AMOUNT_CHANGED`, `ORDER_FAILED`, `PAID_LOCKED`, `INTERNAL_ERROR`.
 
 Every request body, query and param is validated by a Zod schema. Unknown fields are rejected.
 
@@ -47,7 +47,9 @@ State-changing admin routes also require `Content-Type: application/json` (or mu
 | `POST /admin/auth/login` | 5 per 15 min per IP and email |
 | All other `/api` routes | 300 per minute per IP |
 
-Rate-limited responses return 429 with code `RATE_LIMITED` and a `Retry-After` header. IP comes from `CF-Connecting-IP`.
+Rate-limited responses return 429 with code `RATE_LIMITED` and a `Retry-After` header. IP comes from `CF-Connecting-IP`. Per-loan rate limits are keyed on the normalised loan number whether or not it exists, so a 429 never reveals eligibility.
+
+Every `/api/pay` response sends `Cache-Control: no-store`.
 
 ---
 
@@ -95,16 +97,26 @@ Response 200
       { "emiId": "…", "month": "2026-11", "dueDate": "2026-11-05", "emi": 534000, "lateDays": 43, "charges": 215000, "gst": 38700, "total": 787700 }
     ],
     "totals": { "emi": 534000, "charges": 215000, "gst": 38700, "total": 787700 },
-    "currency": "INR"
+    "currency": "INR",
+    "asOf": "2026-12-18",
+    "sessionExpiresAt": "2026-12-18T10:45:00.000Z"
   }
 }
 ```
 Returns 400 `NOT_ELIGIBLE` if the loan no longer has a failed EMI (for example an admin marked it Paid).
 
-### POST `/pay/create-order`
-Requires `pay_session`. No body: the server picks the amount.
+### POST `/pay/logout`
+Requires `pay_session`. Clears the `pay_session` cookie.
 
-Server steps: recalculate the total, reuse an open `created` order if its total is unchanged, otherwise expire it and create a new Razorpay order and `Payment` document with the frozen breakdown.
+Response 200
+```json
+{ "success": true, "data": { "loggedOut": true } }
+```
+
+### POST `/pay/create-order`
+Requires `pay_session`. Request body `{ "expectedTotal": <paise> }` (integer). The `expectedTotal` is used **only** to detect that the amount changed since the summary page was rendered; the server never charges it and recalculates the live total itself.
+
+Server steps: recalculate the live total. No failed EMIs -> 400 `NOT_ELIGIBLE`. Total below 100 paise -> 400 `NOT_ELIGIBLE`. If `expectedTotal` is provided and differs from the live total -> 409 `AMOUNT_CHANGED` with the new summary in `data`. Otherwise reuse an open `created` `Payment` whose `emiIds` and `breakdown.total` equal the live values (return the same Razorpay order, create nothing); else mark any open `Payment` of this customer `expired` and create a new Razorpay order and `Payment` document with the frozen breakdown.
 
 Response 200
 ```json
@@ -114,44 +126,56 @@ Response 200
     "orderId": "order_Nx123",
     "razorpayKeyId": "rzp_live_xxx",
     "amount": 787700,
-    "currency": "INR",
-    "customerName": "Bi****** B****s"
+    "currency": "INR"
   }
 }
 ```
-The key ID is the public Razorpay key. The secret never leaves the server.
+
+Response 409 `AMOUNT_CHANGED`
+```json
+{
+  "success": false,
+  "error": {
+    "code": "AMOUNT_CHANGED",
+    "message": "The amount has changed since you opened the summary."
+  },
+  "data": { ... new summary ... }
+}
+```
+The key ID is the public Razorpay key. The secret never leaves the server. The customer's name is not sent in the response.
 
 ### GET `/pay/status/:orderId`
 Requires `pay_session`, and the order must belong to the session's loan. The frontend polls this every 3 seconds for up to 2 minutes after the Razorpay popup closes.
 
 Response 200
 ```json
-{ "success": true, "data": { "orderId": "order_Nx123", "status": "paid", "amount": 787700, "paymentId": "pay_Ab456", "receiptNo": "RCP-2026-000123" } }
+{ "success": true, "data": { "orderId": "order_Nx123", "status": "paid", "amount": 787700, "paymentId": "pay_Ab456", "receiptNo": "RCP-2026-000123", "paidAt": "2026-12-18T10:45:00.000Z" } }
 ```
-`status` is `created`, `paid` or `expired`. For `created` with a recorded failure, `lastFailureReason` is included.
+`status` is `created`, `paid` or `expired`. For `created` with a recorded failure, `lastFailureReason` is included. `paymentId`, `receiptNo` and `paidAt` are present only when `status` is `paid`.
 
 ### GET `/pay/receipt/:paymentId`
-Requires `pay_session`. Streams the receipt PDF (`application/pdf`) for a paid payment belonging to the session's loan.
+Requires `pay_session`. Rate limit: 10 per 10 minutes per session (`429 RATE_LIMITED`). Sends `Cache-Control: no-store` and streams the receipt PDF (`application/pdf`, filename `receipt-<receiptNo>.pdf` from stored `receiptNo`) for a paid payment belonging to the session's loan.
 
 ---
 
 ## 5. Webhook
 
 ### POST `/webhooks/razorpay`
-Public path, no cookie. Excluded from Cloudflare bot and WAF challenges. The route receives the **raw body** (not parsed JSON) because the signature is calculated over the exact bytes.
+Public path, no cookie, no `customerSession`. Excluded from Cloudflare bot and WAF challenges. The route receives the **raw body** (not parsed JSON) because the signature is calculated over the exact bytes. Mounted with `express.raw({ type: 'application/json', limit: '1mb' })` before `express.json` in `app.js`. No rate limit other than a generous 600 per minute per IP.
 
 Headers used: `X-Razorpay-Signature`, `X-Razorpay-Event-Id`.
 
 Processing order:
-1. Verify `HMAC-SHA256(rawBody, RAZORPAY_WEBHOOK_SECRET)` against the signature using a constant-time comparison. Invalid returns 400 and nothing else happens.
-2. Parse the event. Ignore unknown event types with 200.
-3. Skip with 200 if `X-Razorpay-Event-Id` is already in `Payment.webhookEventIds`, or the `paymentId` is already recorded.
-4. Find the `Payment` by `orderId`. If missing, log and return 200.
-5. For `payment.captured` or `order.paid`: confirm the paid amount equals `breakdown.total`, then in one transaction set the `Payment` to `paid` (paymentId, method, paidAt, receiptNo, rawEvent, event ID) and set every covered `MonthlyEmi` to `paid` with `paidVia: razorpay`. Then send the PDF and email receipt (failure to email does not roll back the payment).
-6. For `payment.failed`: store `lastFailureReason`; the order stays `created` so the customer can retry.
-7. Return 200.
-
-If the amount does not match, the payment is flagged in the activity log and the EMIs are not changed.
+1. Verify `HMAC-SHA256(rawBody, RAZORPAY_WEBHOOK_SECRET)` against `X-Razorpay-Signature` using `timingSafeEqual` (check byte lengths first). Invalid or missing signature -> 400, nothing else happens, no body details logged.
+2. Parse JSON only after verification. Unknown event types -> 200.
+3. Skip with 200 if `X-Razorpay-Event-Id` is already in `Payment.webhookEventIds`, or the `paymentId` is already recorded on the `Payment` (duplicate).
+4. Find the `Payment` by `orderId` (from `event.payload.order.entity.id` or `event.payload.payment.entity.order_id`). If missing, log and return 200.
+5. For `payment.captured` or `order.paid`: in one MongoDB transaction, conditionally update the `Payment` where `status != "paid"`: set `status` `paid`, `paymentId`, `method`, `paidAt`, `receiptNo` (next Counter value inside the same transaction), sanitised `rawEvent`, push `eventId` into `webhookEventIds`. A Payment whose order was already `expired` by a newer order is still accepted (the customer's money was taken). If the conditional update matches nothing (already paid/processed), return duplicate without error.
+   - If the captured amount equals `breakdown.total`: set every covered `MonthlyEmi` that is not already `paid` to `paid` (`paidAt`, `paidVia: razorpay`, `paymentId`). EMIs already `paid` (for example marked manually by an admin) are left untouched and `reviewFlag` is set to `emi_already_paid`.
+   - If the captured amount differs from `breakdown.total`: do **not** change any EMI, set `reviewFlag` to `amount_mismatch`.
+   - Write an activity log entry without an actor (system): `payment.confirmed`, and `payment.review_required` when `reviewFlag` is set.
+6. For `payment.failed`: if the `Payment` is still `created`, store `lastFailureReason` (`error_description`) and `lastFailureCode`. The order stays `created` for retry. Never downgrade a `paid` `Payment`.
+7. Return 200 for success, ignored and duplicate. An unexpected internal error -> 500 so Razorpay retries. Never return internal details.
 
 ---
 
@@ -183,9 +207,12 @@ Failure is always 401 with "Invalid email or password". Five failures lock the a
 |---|---|---|
 | `GET /admin/customers` | All | List. Query: `q` (name, loan number or phone), `isActive`, `page`, `limit` |
 | `POST /admin/customers` | All | Create |
-| `GET /admin/customers/:id` | All | Detail with `emis` array (newest first; payments added in Phase 5) |
-| `PUT /admin/customers/:id` | All | Update, including `isActive` (`loanNumber` is read-only after creation) |
+| `GET /admin/customers/:id` | All | Detail with `emis`, `progress`, and `schedule` arrays |
+| `PUT /admin/customers/:id` | All | Update, including `isActive` (`loanNumber` is read-only; schedule fields are locked once EMI rows exist) |
 | `GET /admin/customers/:id/breakdown` | All | Current charge breakdown (EMI, due date, late days, charges, total) |
+| `POST /admin/customers/:id/emis/generate` | All | Backfill missing EMI rows (`{ throughMonth?, markEarlierPaid?: { beforeMonth, reason } }`) |
+| `PUT /admin/customers/:id/emis/bulk-status` | All | Batch update status across selected scheduled months (`<= currentIstMonth()`; creates missing rows if needed) |
+| `PUT /admin/customers/:id/emis/:month/status` | All | Change status on a scheduled month (creates the row if missing, `<= currentIstMonth()`) |
 | `GET /admin/customers/bulk-upload/template` | All | Download the Excel template |
 | `POST /admin/customers/bulk-upload` | All | Multipart `file` (xlsx or csv, up to 5 MB, up to 2000 rows). Query `dryRun=true` validates only |
 
@@ -221,14 +248,24 @@ Response
 ```
 Confirmed imports (without `dryRun`) also return `importedRows` and `skippedRows`, and `errors` is capped at the first 500 items while `errorCount` holds the total. Duplicate loan numbers inside the file are also reported.
 
+`GET /admin/customers/:id` includes:
+- `progress`: `{ totalMonths, paid, failed, pending, upcoming, missing }`
+- `schedule`: ordered array of `{ month, dueDate, emi, emiId, status, paidAt, paidVia, receiptNo, state }` (`state` is `"created"`, `"missing"` when due date <= today IST with no row, or `"upcoming"` when no row and due later).
+
+`POST /admin/customers/:id/emis/generate`:
+- `throughMonth`: optional `YYYY-MM`, must be a scheduled month between the first scheduled month and the current IST month (defaults to current IST month, or the last scheduled month if the loan has ended).
+- `markEarlierPaid`: optional `{ beforeMonth, reason }` (`reason` min 5 characters; `beforeMonth` must be a scheduled month <= current IST month and <= `throughMonth`).
+- Returns `{ created, existing, paidCreated, pendingCreated }`. Existing rows are never modified. Logs `emi.backfill` when `created > 0`.
+
 ### 6.3 Monthly EMI tracking
 
 | Method and path | Role | Purpose |
 |---|---|---|
 | `GET /admin/emis` | All | Query: `month` (required, `YYYY-MM`), `status`, `q`, `page`, `limit`. Returns `asOf`, `counts: { paid, failed, pending }`, `items`, `page`, `limit`, `total` |
+| `GET /admin/emis/awaiting-update` | All | Query: `q`, `month` (optional `YYYY-MM`), `page`, `limit`. Pending EMIs of active customers with `dueDate <= todayIst()` |
 | `POST /admin/emis/generate` | All | Body `{ "month": "2026-12" }`. Creates `pending` rows for every active customer whose schedule covers that month. Safe to run twice |
 | `PUT /admin/emis/:id/status` | All | Body `{ "status": "failed", "reason": "optional" }` |
-| `PUT /admin/emis/bulk-status` | All | Body `{ "ids": ["…"], "status": "failed" }` for marking many rows at once |
+| `PUT /admin/emis/bulk-status` | All | Body `{ "ids": ["…"], "status": "failed" \| "pending" \| "paid", "reason"?, "expectedStatus"? }` for marking up to 500 rows at once |
 
 Rules
 - Setting `paid` manually requires `reason` (min 5 characters).
@@ -263,34 +300,132 @@ Adjust body
 
 | Method and path | Role | Purpose |
 |---|---|---|
-| `GET /admin/payments` | All | Query: `status`, `from`, `to`, `q` (order ID, payment ID, loan number), `page`, `limit` |
+| `GET /admin/payments` | All | Query: `status`, `from`, `to`, `q` (order ID, payment ID, receipt number or loan number prefix), `flagged`, `page`, `limit` |
 | `GET /admin/payments/:id` | All | Detail with breakdown and covered EMIs |
+| `GET /admin/payments/:id/receipt` | All | Download the receipt PDF (`Content-Disposition: attachment`) |
+| `POST /admin/payments/:id/resend-receipt` | All | Resend the receipt email for a paid payment; logs `payment.email_resend` |
+| `PUT /admin/payments/:id/review` | SuperAdmin | `{ "note": "…" }` (min 5 chars). Requires `reviewFlag` set and not yet resolved. Logs `payment.review_resolve` |
 
-Each item contains order ID, payment ID, loan number, amount, status, method, paid date and receipt number.
+List response
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "id": "…",
+        "orderId": "order_Nx123",
+        "paymentId": "pay_Ab456",
+        "receiptNo": "RCP-2026-000123",
+        "loanNumber": "LN123456",
+        "customerName": "Biswajit Biswas",
+        "amount": 787700,
+        "status": "paid",
+        "method": "upi",
+        "paidAt": "2026-12-18T10:45:00.000Z",
+        "createdAt": "2026-12-18T10:40:00.000Z",
+        "reviewFlag": null,
+        "reviewResolved": null,
+        "receiptEmail": { "status": "sent" }
+      }
+    ],
+    "page": 1,
+    "limit": 25,
+    "total": 1
+  }
+}
+```
+
+Detail response (adds breakdown, covered EMIs with their current status, sanitised rawEvent)
+```json
+{
+  "success": true,
+  "data": {
+    "id": "…",
+    "orderId": "order_Nx123",
+    "paymentId": "pay_Ab456",
+    "receiptNo": "RCP-2026-000123",
+    "loanNumber": "LN123456",
+    "customerName": "Biswajit Biswas",
+    "amount": 787700,
+    "status": "paid",
+    "method": "upi",
+    "paidAt": "2026-12-18T10:45:00.000Z",
+    "createdAt": "2026-12-18T10:40:00.000Z",
+    "reviewFlag": "amount_mismatch",
+    "reviewResolved": { "by": "…", "at": "2026-12-18T11:00:00.000Z", "note": "Checked with Razorpay; corrected EMIs manually." },
+    "receiptEmail": { "status": "sent", "at": "2026-12-18T10:46:00.000Z" },
+    "breakdown": { "emi": 534000, "lateDays": 40, "charges": 50000, "gst": 9000, "total": 593000, "items": [ ] },
+    "emis": [
+      { "emiId": "…", "month": "2026-11", "status": "paid", "paidVia": "razorpay" },
+      { "emiId": "…", "month": "2026-12", "status": "paid", "paidVia": "razorpay" }
+    ],
+    "rawEvent": { "id": "evt_…", "order_id": "order_Nx123", "amount": 593000, "currency": "INR", "status": "captured", "method": "upi", "captured": true, "error_code": null, "error_description": null, "created_at": "2026-12-18T10:45:00.000Z" }
+  }
+}
+```
+
+Review flag explained:
+- `amount_mismatch`: The amount paid differs from the order amount. EMIs were not changed. Check with Razorpay and update the EMIs manually if needed.
+- `emi_already_paid`: Some EMIs were already marked paid before this payment arrived.
+
+Resend receipt body: none. Rate limit: 3 per hour per payment (`429 RATE_LIMITED`). Returns 400 if the payment is not `paid`.
+
+Resolve review body: `{ "note": "…" }` (min 5 characters). Returns 409 `CONFLICT` ("This review is already resolved or not needed.") if no `reviewFlag` or already resolved; 403 `FORBIDDEN` for Staff.
 
 ### 6.6 Reports and dashboard
 
 | Method and path | Role | Purpose |
 |---|---|---|
-| `GET /admin/reports/export` | All | Downloads a file |
+| `GET /admin/reports/export` | All | Downloads a file (xlsx or pdf). Rate limit: 10 per 10 minutes per admin id. Logs `report.export` |
 | `GET /admin/dashboard/summary` | All | Four numbers and recent failed list |
 
-Export query: `type` (`payments`, `paid_list`, `failed_list`), `format` (`xlsx` or `pdf`), `month` or `from` and `to`. The `paid_list` export is the one the team uses to update the main loan application. Response is the file with `Content-Disposition: attachment`.
+Export query: `type` (`payments`, `paid_list`, `failed_list`), `format` (`xlsx` or `pdf`).
+- `payments` and `paid_list`: either `month` (`YYYY-MM`) or `from` and `to` (IST dates, maximum 366 days).
+- `failed_list`: a `month` (`YYYY-MM`).
+Response is the file with `Content-Disposition: attachment`. Nothing is written to disk.
 
-Dashboard query: `month` (default current). Response
+`paid_list` columns (the file the team uses to update the main loan application):
+Loan Number, Customer Name, Phone, EMI Months Covered, EMI Amount, Late Charges, GST, Total Paid, Receipt No, Payment ID, Order ID, Paid Date, Review Flag. One row per Payment.
+
+`payments` columns: Paid Date, Receipt No, Loan Number, Customer Name, Method, Total, Payment ID, Order ID, Review Flag.
+
+`failed_list` columns: Loan Number, Customer Name, Phone, Month, Due Date, EMI, Late Days, Late Charges, GST, Total Due, As Of.
+
+Money columns are numbers in rupees with two decimals (computed from paise by integer division, never floats). Dates are real dates. Any text cell starting with `= + -` or `@` is prefixed with a single quote to block formula injection.
+
+Filename: `<type>-<period>.<ext>`, for example `paid_list-2026-12.xlsx`.
+
+Hard cap: 50,000 rows for xlsx and 1,000 rows for pdf; above that returns 400 with "Too many rows. Narrow the date range or use Excel."
+
+PDF is landscape A4 with a repeating header row and page numbers.
+
+Dashboard query: `month` (default current IST month).
+Response
 ```json
 {
   "success": true,
   "data": {
     "month": "2026-12",
     "failedCount": 42,
-    "recoveredAmount": 18420000,
     "pendingCount": 130,
+    "recoveredAmount": 18420000,
     "chargesCollected": 1250000,
-    "recentFailed": [ { "emiId": "…", "customerName": "…", "loanNumber": "…", "total": 787700 } ]
+    "reviewCount": 5,
+    "awaitingUpdateCount": 12,
+    "recentFailed": [
+      { "emiId": "…", "customerName": "…", "loanNumber": "…", "dueDate": "2026-12-05", "lateDays": 40, "total": 787700 }
+    ]
   }
 }
 ```
+- `failedCount` and `pendingCount`: MonthlyEmi rows of the month by status.
+- `recoveredAmount`: sum of `breakdown.emi` of Payments paid in that IST month.
+- `chargesCollected`: sum of `breakdown.charges` (GST excluded).
+- `reviewCount`: all unresolved flagged payments, any month.
+- `awaitingUpdateCount`: pending EMIs of active customers whose due date has arrived, all months.
+- `recentFailed`: up to 10 failed EMIs of the month (oldest due date first) with customerName, loanNumber, dueDate, lateDays and total due.
+Month boundaries are IST. Integer paise arithmetic only.
 
 ### 6.7 Staff (SuperAdmin only)
 
@@ -318,14 +453,23 @@ A SuperAdmin cannot deactivate or demote themselves, and the last active SuperAd
 | Variable | Purpose |
 |---|---|
 | `NODE_ENV`, `PORT` | Runtime |
+| `APP_NAME` | Legal company name used in receipts, emails and SMS |
 | `MONGO_URI` | MongoDB connection (replica set) |
 | `JWT_ADMIN_SECRET`, `JWT_PAY_SECRET` | Separate signing secrets |
 | `OTP_HMAC_SECRET` | Hashes OTPs |
 | `TWO_FACTOR_ENC_KEY` | Encrypts TOTP secrets |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay |
-| `SMS_PROVIDER` | `mock` or `msg91` |
-| `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`, `MSG91_SENDER_ID` | MSG91 (when selected) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Receipt emails |
+| `SMS_PROVIDER` | `mock` for now (the APITXT adapter is added in a later task) |
+| `OTP_CHANNEL` | `sms` or `whatsapp`, default `sms` |
+| `OTP_EXPIRY_MINUTES` | default `5` |
+| `OTP_MAX_ATTEMPTS` | default `5` |
+| `OTP_RESEND_COOLDOWN_SECONDS` | default `60` |
+| `OTP_RESEND_MAX_PER_HOUR` | default `3` |
+| `PAY_SESSION_MINUTES` | default `15` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Receipt emails. If `SMTP_HOST` is empty, emails are skipped. In `production`, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` are all required together; in non-production, `SMTP_USER` and `SMTP_PASS` may be omitted for local test inboxes (e.g. Mailpit) |
+| `COMPANY_ADDRESS` | Company address printed on receipts |
+| `COMPANY_GSTIN` | Company GSTIN printed on receipts |
+| `SUPPORT_EMAIL` | Support contact shown to customers |
 | `APP_BASE_URL` | Public URL, for example `https://xyz.in` |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | First SuperAdmin, used by the seed script only |
 | `RATE_LIMIT_*` | Optional overrides for section 3 |

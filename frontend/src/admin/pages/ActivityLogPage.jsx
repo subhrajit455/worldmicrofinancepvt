@@ -118,7 +118,8 @@ export default function ActivityLogPage() {
               { value: 'customer', label: 'Customer' },
               { value: 'emi', label: 'EMI' },
               { value: 'charge_settings', label: 'Charge settings' },
-              { value: 'payment', label: 'Payment' }
+              { value: 'payment', label: 'Payment' },
+              { value: 'report', label: 'Report' }
             ]}
           />
           <Input
@@ -190,7 +191,11 @@ export default function ActivityLogPage() {
                       {formatDateTime(entry.createdAt)}
                     </td>
                     <td className="px-4 py-2 text-ink">
-                      {entry.actor ? `${entry.actor.name} (${entry.actor.role})` : 'Unknown user'}
+                      {entry.actor
+                        ? `${entry.actor.name} (${entry.actor.role})`
+                        : entry.action === 'emi.auto_generate'
+                          ? 'System'
+                          : 'Unknown user'}
                     </td>
                     <td className="px-4 py-2 font-mono text-[13px] text-ink">{entry.action}</td>
                     <td className="px-4 py-2 text-text-muted">{entry.entity}</td>
@@ -216,7 +221,11 @@ export default function ActivityLogPage() {
                   <div className="flex justify-between gap-2">
                     <dt className="text-text-muted">Actor</dt>
                     <dd className="text-right text-ink">
-                      {entry.actor ? `${entry.actor.name} (${entry.actor.role})` : 'Unknown user'}
+                      {entry.actor
+                        ? `${entry.actor.name} (${entry.actor.role})`
+                        : entry.action === 'emi.auto_generate'
+                          ? 'System'
+                          : 'Unknown user'}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-2">

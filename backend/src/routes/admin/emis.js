@@ -7,6 +7,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
   bulkUpdateEmiStatusValidator,
   generateEmisValidator,
+  listAwaitingUpdateValidator,
   listEmisValidator,
   updateEmiStatusValidator
 } from '../../validators/emiValidator.js';
@@ -19,6 +20,12 @@ router.get(
   '/',
   validate(listEmisValidator),
   asyncHandler(emiController.listEmis)
+);
+
+router.get(
+  '/awaiting-update',
+  validate(listAwaitingUpdateValidator),
+  asyncHandler(emiController.listAwaitingUpdate)
 );
 
 router.post(

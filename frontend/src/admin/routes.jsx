@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { ErrorBoundary } from '../shared/components/ErrorBoundary.jsx';
 import { Button, Card, Spinner } from '../shared/components/ui/index.js';
+import { adminPageTitle } from '../shared/config/brand.js';
 import { AdminLayout } from './components/layout/AdminLayout.jsx';
 import AccountPage from './pages/AccountPage.jsx';
 import ActivityLogPage from './pages/ActivityLogPage.jsx';
@@ -10,9 +12,15 @@ import ChargeSettingsPage from './pages/ChargeSettingsPage.jsx';
 import CustomerDetailPage from './pages/CustomerDetailPage.jsx';
 import CustomerFormPage from './pages/CustomerFormPage.jsx';
 import CustomersPage from './pages/CustomersPage.jsx';
+import DashboardPage from './pages/DashboardPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import MonthlyTrackingPage from './pages/MonthlyTrackingPage.jsx';
+import NotFoundPage from './pages/NotFoundPage.jsx';
+import PaymentDetailPage from './pages/PaymentDetailPage.jsx';
+import PaymentsPage from './pages/PaymentsPage.jsx';
+import ReportsPage from './pages/ReportsPage.jsx';
 import StaffPage from './pages/StaffPage.jsx';
+import UpdatesPage from './pages/UpdatesPage.jsx';
 import { registerAuthInterceptor, setAuthNavigator } from './services/registerAuthInterceptor.js';
 import { useAuthStore } from './store/authStore.js';
 
@@ -78,6 +86,10 @@ export default function AdminRoutes() {
   }, [navigate]);
 
   useEffect(() => {
+    document.title = adminPageTitle;
+  }, []);
+
+  useEffect(() => {
     fetchMe();
   }, [fetchMe]);
 
@@ -90,7 +102,16 @@ export default function AdminRoutes() {
   }
 
   return (
-    <Routes>
+    <ErrorBoundary buttonSize="admin">
+      <Routes>
+      <Route
+        path="/"
+        element={
+          <RequireAuth title="Dashboard">
+            <DashboardPage />
+          </RequireAuth>
+        }
+      />
       <Route
         path="/login"
         element={
@@ -99,7 +120,7 @@ export default function AdminRoutes() {
               to={
                 mustChangePassword
                   ? '/admin/change-password'
-                  : location.state?.from || '/admin/customers'
+                  : location.state?.from || '/admin'
               }
               replace
             />
@@ -157,10 +178,42 @@ export default function AdminRoutes() {
         }
       />
       <Route
+        path="/updates"
+        element={
+          <RequireAuth title="To update">
+            <UpdatesPage />
+          </RequireAuth>
+        }
+      />
+      <Route
         path="/tracking"
         element={
           <RequireAuth title="Monthly Tracking">
             <MonthlyTrackingPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/payments"
+        element={
+          <RequireAuth title="Payments">
+            <PaymentsPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/payments/:id"
+        element={
+          <RequireAuth title="Payment detail">
+            <PaymentDetailPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/reports"
+        element={
+          <RequireAuth title="Reports">
+            <ReportsPage />
           </RequireAuth>
         }
       />
@@ -199,18 +252,16 @@ export default function AdminRoutes() {
       <Route
         path="*"
         element={
-          <Navigate
-            to={
-              user
-                ? mustChangePassword
-                  ? '/admin/change-password'
-                  : '/admin/customers'
-                : '/admin/login'
-            }
-            replace
-          />
+          user && !mustChangePassword ? (
+            <AdminLayout title="Page not found">
+              <NotFoundPage />
+            </AdminLayout>
+          ) : (
+            <NotFoundPage />
+          )
         }
       />
     </Routes>
+    </ErrorBoundary>
   );
 }

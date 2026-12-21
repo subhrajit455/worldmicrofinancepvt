@@ -6,7 +6,10 @@
     "dev": "concurrently -n api,web -c blue,green \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
     "build": "npm --prefix frontend run build",
     "start": "npm --prefix backend start",
-    "seed": "npm --prefix backend run seed"
+    "seed": "npm --prefix backend run seed",
+    "test": "npm --prefix tests test",
+    "test:backend": "npm --prefix tests run test:backend",
+    "test:frontend": "npm --prefix tests run test:frontend"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

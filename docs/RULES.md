@@ -24,10 +24,11 @@ These rules apply to every task. Paste them into Antigravity's workspace rules a
 - The client never sends a payable amount. The server calculates it.
 - All secrets come from environment variables, validated at startup with Zod. Nothing secret in frontend code.
 - Validate every request body, query and param with a Zod schema in `validators/`.
-- Never log OTPs, full phone numbers, passwords, tokens or payment secrets.
+- Never log OTPs, full phone numbers, passwords, tokens or payment secrets. Exception: the mock SMS provider may print the OTP in development only; it refuses to start when `NODE_ENV` is `production`.
 - Loan lookup returns the same generic response for every outcome.
 - Every admin change to customers, EMIs, charges, staff or settings writes to the activity log.
 - No unused code, no placeholder or TODO comments, no `console.log` for debugging. `console.info` and `console.error` are allowed only for startup, shutdown and the error handler. Request logging uses `morgan`. No commented-out code, no dummy data outside seed scripts.
+- Reports and receipts are generated on demand from the database. No generated file is stored on disk.
 - Use `async/await` with the shared `asyncHandler`. Errors go through `errorHandler`.
 - Prefer small, named functions. Files stay under about 250 lines; split when larger.
 - Naming: files in `camelCase.js` on the backend, `PascalCase.jsx` for React components and pages, `camelCase.js` for hooks (`useX`), services and stores.

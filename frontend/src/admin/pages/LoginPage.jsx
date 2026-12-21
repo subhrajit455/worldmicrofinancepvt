@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
 import { Button, Card, Input, useToast } from '../../shared/components/ui/index.js';
-import { OtpCodeInput } from '../components/forms/OtpCodeInput.jsx';
+import { OtpCodeInput } from '../../shared/components/ui/index.js';
 import * as authService from '../services/authService.js';
 import { useAuthStore } from '../store/authStore.js';
 
@@ -19,7 +19,7 @@ export default function LoginPage() {
   const toast = useToast();
   const setSession = useAuthStore((s) => s.setSession);
 
-  const redirectTo = location.state?.from || '/admin/customers';
+  const redirectTo = location.state?.from || '/admin';
 
   function completeLogin(data) {
     setSession({
@@ -77,8 +77,11 @@ export default function LoginPage() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-8">
       <div className="w-full max-w-[400px]">
-        <div className="h-[2px] w-full rounded-t-base bg-accent" aria-hidden="true" />
+        <div className="h-[3px] w-full rounded-t-base bg-accent" aria-hidden="true" />
         <Card className="rounded-t-none border-t-0">
+          <div className="mb-4 flex justify-center">
+            <img src="/brand/logo-192.png" alt="" width="72" height="72" className="h-[72px] w-[72px]" />
+          </div>
           <h1 className="text-[20px] font-semibold text-ink">
             {twoFactorStep ? 'Two-factor verification' : 'Admin sign in'}
           </h1>

@@ -108,6 +108,8 @@ const monthlyEmiSchema = new mongoose.Schema(
 
 monthlyEmiSchema.index({ customerId: 1, month: 1 }, { unique: true });
 monthlyEmiSchema.index({ month: 1, status: 1 });
+monthlyEmiSchema.index({ status: 1, dueDate: 1, loanNumber: 1 });
+monthlyEmiSchema.index({ month: 1, status: 1, dueDate: 1, loanNumber: 1 });
 monthlyEmiSchema.index({ loanNumber: 1 });
 monthlyEmiSchema.index({ customerId: 1, status: 1 });
 

@@ -8,9 +8,12 @@ import { AppError } from '../../utils/appError.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
   bulkUploadQueryValidator,
+  bulkUpdateCustomerMonthsStatusValidator,
   createCustomerValidator,
   customerIdValidator,
+  generateCustomerEmisValidator,
   listCustomersValidator,
+  updateCustomerMonthEmiStatusValidator,
   updateCustomerValidator
 } from '../../validators/customerValidator.js';
 
@@ -56,6 +59,7 @@ router.use(asyncHandler(authAdmin));
 
 router.get(
   '/bulk-upload/template',
+  validate(),
   asyncHandler(customerController.downloadTemplate)
 );
 
@@ -89,6 +93,27 @@ router.get(
   '/:id/breakdown',
   validate(customerIdValidator),
   asyncHandler(customerController.getCustomerBreakdown)
+);
+
+router.post(
+  '/:id/emis/generate',
+  requireJsonContentType,
+  validate(generateCustomerEmisValidator),
+  asyncHandler(customerController.generateCustomerEmis)
+);
+
+router.put(
+  '/:id/emis/bulk-status',
+  requireJsonContentType,
+  validate(bulkUpdateCustomerMonthsStatusValidator),
+  asyncHandler(customerController.bulkUpdateCustomerMonthsStatus)
+);
+
+router.put(
+  '/:id/emis/:month/status',
+  requireJsonContentType,
+  validate(updateCustomerMonthEmiStatusValidator),
+  asyncHandler(customerController.updateCustomerMonthEmiStatus)
 );
 
 router.put(

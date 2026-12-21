@@ -187,7 +187,7 @@ export default function CustomerFormPage() {
         </h2>
         <p className="mt-1 text-[14px] text-text-muted">
           {isEdit
-            ? 'Loan number is locked after creation.'
+            ? 'Loan number is locked after creation. EMI amount changes affect only rows created later.'
             : 'Enter the customer loan details. EMI amount is entered in rupees.'}
         </p>
 

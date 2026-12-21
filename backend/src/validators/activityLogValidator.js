@@ -8,7 +8,7 @@ export const listActivityLogValidator = {
         .regex(/^[0-9a-fA-F]{24}$/, 'Invalid actor ID')
         .optional(),
       entity: z
-        .enum(['customer', 'emi', 'charge_settings', 'staff', 'auth', 'payment'])
+        .enum(['customer', 'emi', 'charge_settings', 'staff', 'auth', 'payment', 'report'])
         .optional(),
       action: z.string().trim().max(100).optional(),
       from: z

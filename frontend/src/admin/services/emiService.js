@@ -8,6 +8,14 @@ export async function listEmis(params, options = {}) {
   return res.data.data;
 }
 
+export async function listAwaitingUpdate(params, options = {}) {
+  const res = await httpClient.get('/admin/emis/awaiting-update', {
+    params,
+    signal: options.signal
+  });
+  return res.data.data;
+}
+
 export async function generateEmis(month) {
   const res = await httpClient.post('/admin/emis/generate', { month });
   return res.data.data;

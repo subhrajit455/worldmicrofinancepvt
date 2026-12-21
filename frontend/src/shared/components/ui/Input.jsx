@@ -55,10 +55,10 @@ export function Input({
           aria-describedby={describedBy || undefined}
           className={[
             'w-full rounded-base bg-surface text-ink placeholder:text-text-muted',
-            'border transition-colors duration-150',
+            'border transition-all duration-150 focus:outline-none focus-visible:outline-none',
             error
-              ? 'border-failed focus:outline-none focus:ring-2 focus:ring-failed focus:border-failed'
-              : 'border-border-strong focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary',
+              ? 'border-failed focus:border-failed focus:ring-4 focus:ring-failed-bg'
+              : 'border-border-strong focus:border-primary focus:ring-4 focus:ring-primary-soft',
             'disabled:bg-bg disabled:text-text-muted disabled:cursor-not-allowed',
             sizeClass,
             isPassword ? 'pr-10' : '',

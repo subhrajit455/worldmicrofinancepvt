@@ -77,4 +77,6 @@ const adminUserSchema = new mongoose.Schema(
   }
 );
 
+adminUserSchema.index({ role: 1, isActive: 1 });
+
 export const AdminUser = mongoose.model('AdminUser', adminUserSchema);

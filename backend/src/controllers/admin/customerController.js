@@ -1,5 +1,6 @@
 import * as bulkUploadService from '../../services/bulkUploadService.js';
 import * as customerService from '../../services/customerService.js';
+import * as emiService from '../../services/emiService.js';
 
 export async function listCustomers(req, res) {
   const data = await customerService.listCustomers(req.query);
@@ -13,6 +14,41 @@ export async function getCustomer(req, res) {
 
 export async function getCustomerBreakdown(req, res) {
   const data = await customerService.getCustomerBreakdown(req.params.id);
+  res.status(200).json({ success: true, data });
+}
+
+export async function generateCustomerEmis(req, res) {
+  const data = await emiService.generateCustomerEmis({
+    customerId: req.params.id,
+    throughMonth: req.body.throughMonth,
+    markEarlierPaid: req.body.markEarlierPaid,
+    actor: req.admin,
+    req
+  });
+  res.status(200).json({ success: true, data });
+}
+
+export async function updateCustomerMonthEmiStatus(req, res) {
+  const data = await emiService.updateCustomerMonthEmiStatus({
+    customerId: req.params.id,
+    month: req.params.month,
+    status: req.body.status,
+    reason: req.body.reason,
+    actor: req.admin,
+    req
+  });
+  res.status(200).json({ success: true, data });
+}
+
+export async function bulkUpdateCustomerMonthsStatus(req, res) {
+  const data = await emiService.bulkUpdateCustomerMonthsStatus({
+    customerId: req.params.id,
+    months: req.body.months,
+    status: req.body.status,
+    reason: req.body.reason,
+    actor: req.admin,
+    req
+  });
   res.status(200).json({ success: true, data });
 }
 

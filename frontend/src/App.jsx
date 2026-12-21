@@ -4,9 +4,6 @@ import CustomerRoutes from './customer/routes.jsx';
 import { Spinner, ToastProvider } from './shared/components/ui/index.js';
 
 const AdminRoutes = lazy(() => import('./admin/routes.jsx'));
-const PreviewPage = import.meta.env.DEV
-  ? lazy(() => import('./shared/preview/PreviewPage.jsx'))
-  : null;
 
 function RouteFallback() {
   return (
@@ -21,16 +18,6 @@ export default function App() {
     <ToastProvider>
       <BrowserRouter>
         <Routes>
-          {import.meta.env.DEV && PreviewPage && (
-            <Route
-              path="/_preview"
-              element={
-                <Suspense fallback={<RouteFallback />}>
-                  <PreviewPage />
-                </Suspense>
-              }
-            />
-          )}
           <Route
             path="/admin/*"
             element={

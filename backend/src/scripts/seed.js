@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcrypt';
 import { env } from '../config/env.js';
 import { connectDb, disconnectDb } from '../config/db.js';
@@ -5,9 +6,32 @@ import { AdminUser } from '../models/AdminUser.js';
 import { ChargeSettings } from '../models/ChargeSettings.js';
 
 const BCRYPT_ROUNDS = 12;
+const KNOWN_SAMPLE_PASSWORDS = new Set(['ChangeMe1234']);
+
+export function validateSeedConfig(config) {
+  if (config.NODE_ENV !== 'production') {
+    return;
+  }
+  if (
+    !config.SEED_ADMIN_PASSWORD ||
+    config.SEED_ADMIN_PASSWORD.length < 12 ||
+    KNOWN_SAMPLE_PASSWORDS.has(config.SEED_ADMIN_PASSWORD)
+  ) {
+    throw new Error(
+      'In production, SEED_ADMIN_PASSWORD must be at least 12 characters and not a sample value.'
+    );
+  }
+  if (String(config.SEED_ADMIN_EMAIL || '').toLowerCase().endsWith('@xyz.in')) {
+    throw new Error(
+      'In production, SEED_ADMIN_EMAIL cannot use the placeholder @xyz.in domain.'
+    );
+  }
+}
 
 async function runSeed() {
   try {
+    validateSeedConfig(env);
+
     await connectDb();
 
     const existingSuperAdmin = await AdminUser.exists({ role: 'superadmin' });
@@ -50,4 +74,10 @@ async function runSeed() {
   }
 }
 
-runSeed();
+if (process.argv[1] && pathResolveEqual(process.argv[1], fileURLToPath(import.meta.url))) {
+  runSeed();
+}
+
+function pathResolveEqual(a, b) {
+  return a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase();
+}

@@ -1,27 +1,44 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { ErrorBoundary } from '../shared/components/ErrorBoundary.jsx';
 import { CustomerLayout } from './components/layout/CustomerLayout.jsx';
-import { Card } from '../shared/components/ui/index.js';
+import { LoanLookupPage } from './pages/LoanLookupPage.jsx';
+import { VerifyOtpPage } from './pages/VerifyOtpPage.jsx';
+import { PaymentSummaryPage } from './pages/PaymentSummaryPage.jsx';
+import { ResultPage } from './pages/ResultPage.jsx';
+import { NotFoundPage } from './pages/NotFoundPage.jsx';
+import { registerPayInterceptor } from './services/registerPayInterceptor.js';
+import { usePaySessionStore } from './store/paySessionStore.js';
 
-function CustomerShellHome() {
-  return (
-    <Card>
-      <h1 className="text-[24px] font-semibold text-ink">
-        Pay overdue EMI
-      </h1>
-      <p className="mt-2 text-[16px] text-text-muted">
-        Customer portal shell ready. Loan lookup and OTP verification will be added in Phase 4.
-      </p>
-    </Card>
-  );
-}
+registerPayInterceptor();
 
 export default function CustomerRoutes() {
+  const loanNumber = usePaySessionStore((s) => s.loanNumber);
+
+  useEffect(() => {
+    document.title = 'Pay overdue EMI | World Micro Finance';
+  }, []);
+
   return (
-    <CustomerLayout>
-      <Routes>
-        <Route path="/" element={<CustomerShellHome />} />
-        <Route path="*" element={<CustomerShellHome />} />
-      </Routes>
-    </CustomerLayout>
+    <ErrorBoundary buttonSize="customer">
+      <CustomerLayout>
+        <Routes>
+          <Route path="/" element={<LoanLookupPage />} />
+          <Route
+            path="/verify"
+            element={
+              loanNumber ? (
+                <VerifyOtpPage />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route path="/summary" element={<PaymentSummaryPage />} />
+          <Route path="/result/:orderId" element={<ResultPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </CustomerLayout>
+    </ErrorBoundary>
   );
 }

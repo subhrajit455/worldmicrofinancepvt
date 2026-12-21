@@ -30,7 +30,7 @@ One repository, one Express server, one port.
 - **Backend:** Node.js, Express, MongoDB with Mongoose.
 - **Validation:** Zod.
 - **Libraries:** `razorpay`, `jsonwebtoken`, `bcrypt`, `exceljs` (bulk upload and reports), `pdfkit` (receipts), `nodemailer`, `helmet`, `express-rate-limit`.
-- **SMS:** `smsProvider.send(phone, message)` interface with two adapters, `mock` (logs the OTP to the server console, development only) and `msg91`. Selected by `SMS_PROVIDER` env variable. Provider is not final yet.
+- **SMS:** SMS and WhatsApp messages are delivered by APITXT (apitxt.com). Its adapter is built in a later task, once the provider docs and credentials are available. Until then a mock provider is the sandbox. The OTP is always generated and verified by this app; the provider only delivers the message.
 
 ## 4. Folder structure
 
@@ -119,6 +119,8 @@ Full field types and indexes go in `docs/DB.md`.
 9. **OTP.** Stored hashed. Expires in 5 minutes. Maximum 5 attempts. Resend cooldown 60 seconds and a resend cap. After verification a short-lived JWT session is issued, bound to that loan only.
 10. **Paid EMI lock.** An EMI paid through Razorpay cannot be edited by Staff. SuperAdmin may override with a reason, which is logged.
 11. **Roles.** SuperAdmin: everything, including charge settings, staff management and activity log. Staff: customers, monthly tracking, payments and reports.
+12. **Awaiting status update.** A pending EMI whose due date has arrived is awaiting a status update. Marking it Paid or Failed is the update.
+13. **Automatic EMI rows.** Pending EMI rows for due scheduled months (due date on or before today IST) are created automatically when a customer is created, imported, reactivated, and by a daily job (with startup catch-up). Existing rows are never overwritten.
 
 ## 7. API outline
 
@@ -176,10 +178,11 @@ Request and response shapes go in `docs/API.md`.
 | 4. Customer flow | Lookup, OTP, summary, rate limits, session | Full flow works up to Pay Now |
 | 5. Razorpay | Order, checkout, webhook, status polling, idempotency | Test-mode payment flips EMIs to Paid |
 | 6. Records and reports | Payments list, PDF and email receipts, exports | Reports match the payments list |
-| 7. Hardening | Mobile pass on real devices, security review, error pages, remove `/_preview` | Checklist in section 8 passes |
+| 7. Hardening | Mobile pass, security review, error pages, `/_preview` removed | Checklist in section 8 passes |
 | 8. Deploy | Server setup, HTTPS, live keys, SMS provider, training | Live Rs 1 test payment succeeds |
 
-Use Razorpay test mode and the `mock` SMS adapter until Phase 8. Tests are requested as a separate task after each phase (see `RULES.md`).
+- `docs/RUNBOOK.md` covers production setup, backups, Nginx real-IP, Cloudflare, Razorpay webhooks, and launch checks.
+- Tests are requested as a separate task after each phase (see `RULES.md`).
 
 ## 10. Open items
 

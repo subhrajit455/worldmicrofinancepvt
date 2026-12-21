@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus } from 'lucide-react';
+import { Plus, RotateCcw, Search } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -15,8 +15,10 @@ import {
 import { currentIstYearMonth, formatDate, formatMonth } from '../../shared/utils/dates.js';
 import { formatPaise } from '../../shared/utils/money.js';
 import { AdjustChargeModal } from '../components/forms/AdjustChargeModal.jsx';
+import { ChangeStatusModal } from '../components/forms/ChangeStatusModal.jsx';
 import { getApiErrorMessage } from '../services/authService.js';
 import * as emiService from '../services/emiService.js';
+import { useAwaitingCountStore } from '../store/awaitingCountStore.js';
 
 const PAGE_SIZE = 25;
 
@@ -35,8 +37,16 @@ const MONTH_OPTIONS = [
   { value: '12', label: 'December' }
 ];
 
+const STATUS_OPTIONS = [
+  { value: '', label: 'All statuses' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'paid', label: 'Paid' }
+];
+
 export default function MonthlyTrackingPage() {
   const toast = useToast();
+  const refreshAwaitingCount = useAwaitingCountStore((s) => s.refreshCount);
   const initialYm = useMemo(() => currentIstYearMonth(), []);
   const yearOptions = useMemo(() => {
     const currentYear = Number.parseInt(initialYm.year, 10);
@@ -69,11 +79,6 @@ export default function MonthlyTrackingPage() {
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
 
   const [statusTarget, setStatusTarget] = useState(null);
-  const [nextStatus, setNextStatus] = useState('failed');
-  const [statusReason, setStatusReason] = useState('');
-  const [statusError, setStatusError] = useState('');
-  const [statusSaving, setStatusSaving] = useState(false);
-
   const [adjustTarget, setAdjustTarget] = useState(null);
 
   const abortRef = useRef(null);
@@ -148,11 +153,19 @@ export default function MonthlyTrackingPage() {
         `Created ${res.created} EMI row(s) for ${formatMonth(selectedMonth)} (${res.existing} already existed).`
       );
       loadEmis();
+      refreshAwaitingCount();
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Unable to create EMI rows.'));
     } finally {
       setGenerating(false);
     }
+  }
+
+  function handleResetFilters() {
+    setStatusFilter('');
+    setSearchInput('');
+    setDebouncedQ('');
+    setPage(1);
   }
 
   function toggleRowSelection(id) {
@@ -189,6 +202,7 @@ export default function MonthlyTrackingPage() {
       setBulkConfirmStatus('');
       setSelectedIds([]);
       loadEmis();
+      refreshAwaitingCount();
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Bulk update failed.'));
     } finally {
@@ -196,140 +210,86 @@ export default function MonthlyTrackingPage() {
     }
   }
 
-  function openStatusModal(emi) {
-    setStatusTarget(emi);
-    setNextStatus(emi.status === 'failed' ? 'paid' : 'failed');
-    setStatusReason('');
-    setStatusError('');
-  }
-
-  const requiresReason =
-    statusTarget &&
-    (nextStatus === 'paid' || statusTarget.status === 'paid');
-
-  async function handleStatusSubmit(event) {
-    event.preventDefault();
-    if (!statusTarget) {
-      return;
-    }
-    setStatusError('');
-
-    const trimmedReason = statusReason.trim();
-    if (requiresReason && trimmedReason.length < 5) {
-      setStatusError('A reason (at least 5 characters) is required.');
-      return;
-    }
-
-    setStatusSaving(true);
-    try {
-      await emiService.updateEmiStatus(statusTarget.id, {
-        status: nextStatus,
-        ...(trimmedReason ? { reason: trimmedReason } : {})
-      });
-      setStatusTarget(null);
-      toast.success('EMI status updated.');
-      loadEmis();
-    } catch (err) {
-      const msg = getApiErrorMessage(err, 'Unable to update EMI status.');
-      setStatusError(msg);
-      toast.error(msg);
-    } finally {
-      setStatusSaving(false);
-    }
-  }
-
+  const totalCountForMonth = counts.failed + counts.pending + counts.paid;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const hasActiveFilters = Boolean(statusFilter || searchInput.trim());
+
+  const summaryTiles = [
+    {
+      key: '',
+      label: 'All EMIs',
+      count: totalCountForMonth,
+      valueClass: 'text-ink',
+      activeClass: 'border-primary bg-primary-soft'
+    },
+    {
+      key: 'failed',
+      label: 'Failed',
+      count: counts.failed,
+      valueClass: 'text-failed',
+      activeClass: 'border-failed bg-failed-bg'
+    },
+    {
+      key: 'pending',
+      label: 'Pending',
+      count: counts.pending,
+      valueClass: 'text-pending',
+      activeClass: 'border-pending bg-pending-bg'
+    },
+    {
+      key: 'paid',
+      label: 'Paid',
+      count: counts.paid,
+      valueClass: 'text-paid',
+      activeClass: 'border-paid bg-paid-bg'
+    }
+  ];
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {summaryTiles.map((tile) => {
+          const active = statusFilter === tile.key;
+          return (
+            <button
+              key={tile.label}
+              type="button"
+              onClick={() => {
+                setPage(1);
+                setStatusFilter(
+                  tile.key === '' ? '' : active ? '' : tile.key
+                );
+              }}
+              aria-pressed={active}
+              className={[
+                'flex flex-col justify-between rounded-base border p-4 text-left transition-colors duration-150',
+                active
+                  ? tile.activeClass
+                  : 'border-border bg-surface hover:bg-bg'
+              ].join(' ')}
+            >
+              <span className="text-[12px] font-medium text-text-muted">
+                {tile.label}
+              </span>
+              <span
+                className={`mt-1 font-mono text-[22px] font-semibold tabular-nums ${tile.valueClass}`}
+              >
+                {tile.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       <Card>
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-1 lg:items-end">
-            <div className="w-full lg:w-36">
-              <Select
-                label="Month"
-                size="admin"
-                value={selectedMonthNum}
-                onChange={(e) => {
-                  setPage(1);
-                  setSelectedMonthNum(e.target.value);
-                }}
-                options={MONTH_OPTIONS}
-              />
-            </div>
-            <div className="w-full lg:w-28">
-              <Select
-                label="Year"
-                size="admin"
-                value={selectedYear}
-                onChange={(e) => {
-                  setPage(1);
-                  setSelectedYear(e.target.value);
-                }}
-                options={yearOptions}
-              />
-            </div>
-            <div className="w-full lg:w-36">
-              <Select
-                label="Status"
-                size="admin"
-                value={statusFilter}
-                onChange={(e) => {
-                  setPage(1);
-                  setStatusFilter(e.target.value);
-                }}
-                options={[
-                  { value: '', label: 'All statuses' },
-                  { value: 'failed', label: 'Failed' },
-                  { value: 'pending', label: 'Pending' },
-                  { value: 'paid', label: 'Paid' }
-                ]}
-              />
-            </div>
-            <div className="sm:col-span-2 lg:flex-1">
-              <Input
-                label="Search customer, loan number or phone"
-                size="admin"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <Button size="admin" loading={generating} onClick={handleGenerateRows}>
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-            <span>Create EMI rows</span>
-          </Button>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              { key: 'failed', label: 'Failed', count: counts.failed },
-              { key: 'pending', label: 'Pending', count: counts.pending },
-              { key: 'paid', label: 'Paid', count: counts.paid }
-            ].map((chip) => {
-              const active = statusFilter === chip.key;
-              return (
-                <button
-                  key={chip.key}
-                  type="button"
-                  onClick={() => {
-                    setPage(1);
-                    setStatusFilter(active ? '' : chip.key);
-                  }}
-                  className={[
-                    'inline-flex min-h-[36px] items-center gap-2 rounded-base border px-3 py-1 text-[13px] transition-colors duration-150',
-                    active
-                      ? 'border-primary bg-primary-soft font-medium text-primary'
-                      : 'border-border bg-surface text-ink hover:bg-bg'
-                  ].join(' ')}
-                >
-                  <span>{chip.label}</span>
-                  <span className="font-mono font-semibold">{chip.count}</span>
-                </button>
-              );
-            })}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="text-[16px] font-semibold text-ink">
+              {formatMonth(selectedMonth)}
+            </h2>
+            <span className="text-[12px] text-text-muted">
+              {total} {total === 1 ? 'record' : 'records'} shown
+            </span>
           </div>
           {asOf && (
             <span className="text-[12px] text-text-muted">
@@ -337,31 +297,65 @@ export default function MonthlyTrackingPage() {
             </span>
           )}
         </div>
-      </Card>
 
-      {selectedIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-base border border-primary bg-primary-soft px-4 py-2.5">
-          <span className="text-[14px] font-medium text-primary">
-            {selectedIds.length} selected
-          </span>
-          <div className="flex flex-wrap gap-2">
-            <Button
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[148px_104px_148px_minmax(0,1fr)_auto] lg:items-end">
+          <Select
+            label="Month"
+            size="admin"
+            value={selectedMonthNum}
+            onChange={(e) => {
+              setPage(1);
+              setSelectedMonthNum(e.target.value);
+            }}
+            options={MONTH_OPTIONS}
+          />
+          <Select
+            label="Year"
+            size="admin"
+            value={selectedYear}
+            onChange={(e) => {
+              setPage(1);
+              setSelectedYear(e.target.value);
+            }}
+            options={yearOptions}
+          />
+          <Select
+            label="Status"
+            size="admin"
+            value={statusFilter}
+            onChange={(e) => {
+              setPage(1);
+              setStatusFilter(e.target.value);
+            }}
+            options={STATUS_OPTIONS}
+          />
+          <div className="sm:col-span-2 lg:col-span-1">
+            <Input
+              label="Search customer, loan number or phone"
               size="admin"
-              variant="secondary"
-              onClick={() => setBulkConfirmStatus('failed')}
-            >
-              Mark as Failed
-            </Button>
-            <Button
-              size="admin"
-              variant="secondary"
-              onClick={() => setBulkConfirmStatus('pending')}
-            >
-              Mark as Pending
+              placeholder="Name, LN..., or mobile"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1 lg:justify-end">
+            {hasActiveFilters && (
+              <Button
+                variant="secondary"
+                size="admin"
+                onClick={handleResetFilters}
+              >
+                <RotateCcw size={15} strokeWidth={1.5} aria-hidden="true" />
+                <span>Reset</span>
+              </Button>
+            )}
+            <Button size="admin" loading={generating} onClick={handleGenerateRows}>
+              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+              <span>Create EMI rows</span>
             </Button>
           </div>
         </div>
-      )}
+      </Card>
 
       {loading && (
         <div className="flex justify-center py-10 text-primary">
@@ -376,19 +370,14 @@ export default function MonthlyTrackingPage() {
       {!loading && !errorMsg && items.length === 0 && (
         <EmptyState
           message={
-            statusFilter || debouncedQ
+            hasActiveFilters
               ? 'No EMIs match the current filters.'
               : `No EMI rows exist for ${formatMonth(selectedMonth)}.`
           }
-          actionLabel={
-            statusFilter || debouncedQ ? 'Reset filters' : 'Create EMI rows'
-          }
+          actionLabel={hasActiveFilters ? 'Reset filters' : 'Create EMI rows'}
           onAction={() => {
-            if (statusFilter || debouncedQ) {
-              setStatusFilter('');
-              setSearchInput('');
-              setDebouncedQ('');
-              setPage(1);
+            if (hasActiveFilters) {
+              handleResetFilters();
             } else {
               handleGenerateRows();
             }
@@ -397,101 +386,14 @@ export default function MonthlyTrackingPage() {
       )}
 
       {!loading && !errorMsg && items.length > 0 && (
-        <>
-          <div className="hidden overflow-hidden rounded-base border border-border bg-surface md:block">
-            <table className="w-full border-collapse text-left text-[14px]">
-              <thead className="border-b border-border bg-bg text-[12px] font-medium text-text-muted">
-                <tr>
-                  <th className="px-3 py-2.5">
-                    <label className="inline-flex cursor-pointer items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={allPageSelected}
-                        onChange={toggleSelectAllPage}
-                        className="h-4 w-4 rounded border-border-strong text-primary"
-                      />
-                      <span>Select this page</span>
-                    </label>
-                  </th>
-                  <th className="px-3 py-2.5">Customer</th>
-                  <th className="px-3 py-2.5">Loan number</th>
-                  <th className="px-3 py-2.5">Due date</th>
-                  <th className="px-3 py-2.5 text-right">EMI</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5 text-right">Late days</th>
-                  <th className="px-3 py-2.5 text-right">Total due</th>
-                  <th className="px-3 py-2.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {items.map((item) => (
-                  <tr key={item.id} className="h-10 hover:bg-bg">
-                    <td className="px-3 py-2">
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${item.customerName} (${item.loanNumber})`}
-                        checked={selectedIds.includes(item.id)}
-                        onChange={() => toggleRowSelection(item.id)}
-                        className="h-4 w-4 rounded border-border-strong text-primary"
-                      />
-                    </td>
-                    <td className="px-3 py-2">
-                      <Link
-                        to={`/admin/customers/${item.customerId}`}
-                        className="font-medium text-ink hover:text-primary hover:underline"
-                      >
-                        {item.customerName}
-                      </Link>
-                      {!item.customerActive && (
-                        <p className="text-[11px] text-text-muted">Inactive customer</p>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[13px] text-ink">
-                      {item.loanNumber}
-                    </td>
-                    <td className="px-3 py-2 whitespace-nowrap text-text-muted">
-                      {formatDate(item.dueDate)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-ink">
-                      {formatPaise(item.emi)}
-                    </td>
-                    <td className="px-3 py-2">
-                      <Badge status={item.status} />
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-ink">
-                      {item.status === 'failed' ? item.lateDays : '-'}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums font-medium text-ink">
-                      {item.status === 'failed' ? formatPaise(item.total) : '-'}
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      <div className="inline-flex items-center gap-2">
-                        <Button
-                          variant="secondary"
-                          size="admin"
-                          onClick={() => openStatusModal(item)}
-                        >
-                          Change status
-                        </Button>
-                        {item.status !== 'paid' && (
-                          <Button
-                            variant="secondary"
-                            size="admin"
-                            onClick={() => setAdjustTarget(item)}
-                          >
-                            Adjust charge
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex flex-col gap-3 md:hidden">
-            <div className="flex items-center justify-between rounded-base border border-border bg-surface px-3 py-2">
+        <div className="overflow-hidden rounded-base border border-border bg-surface">
+          <div
+            className={[
+              'flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5',
+              selectedIds.length > 0 ? 'bg-primary-soft' : 'bg-bg'
+            ].join(' ')}
+          >
+            <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 text-[13px] font-medium text-ink">
                 <input
                   type="checkbox"
@@ -501,88 +403,290 @@ export default function MonthlyTrackingPage() {
                 />
                 <span>Select this page</span>
               </label>
+              {selectedIds.length > 0 && (
+                <>
+                  <span className="rounded-base bg-surface px-2 py-0.5 text-[12px] font-semibold text-primary">
+                    {selectedIds.length} selected
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="admin"
+                    onClick={() => setSelectedIds([])}
+                  >
+                    Clear
+                  </Button>
+                </>
+              )}
             </div>
 
-            {items.map((item) => (
-              <Card key={item.id}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${item.customerName}`}
-                      checked={selectedIds.includes(item.id)}
-                      onChange={() => toggleRowSelection(item.id)}
-                      className="mt-1 h-4 w-4 shrink-0 rounded border-border-strong text-primary"
-                    />
-                    <div className="min-w-0">
-                      <Link
-                        to={`/admin/customers/${item.customerId}`}
-                        className="block truncate text-[14px] font-semibold text-ink hover:text-primary"
+            {selectedIds.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="admin"
+                  variant="danger"
+                  onClick={() => setBulkConfirmStatus('failed')}
+                >
+                  Mark as Failed
+                </Button>
+                <Button
+                  size="admin"
+                  variant="secondary"
+                  onClick={() => setBulkConfirmStatus('pending')}
+                >
+                  Mark as Pending
+                </Button>
+              </div>
+            ) : (
+              <span className="hidden items-center gap-1.5 text-[12px] text-text-muted sm:inline-flex">
+                <Search size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>Click a row or checkbox to select for bulk update</span>
+              </span>
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full border-collapse text-left text-[14px]">
+              <thead className="border-b border-border bg-bg text-[12px] font-medium text-text-muted">
+                <tr>
+                  <th className="w-11 px-3 py-2.5 text-center">
+                    <span className="sr-only">Select</span>
+                  </th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Customer</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Loan number</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Due date</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">EMI</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Late days</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Total due</th>
+                  <th className="px-3 py-2.5 text-center whitespace-nowrap">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {items.map((item) => {
+                  const selected = selectedIds.includes(item.id);
+                  const extraCharge =
+                    item.status === 'failed'
+                      ? (item.charges || 0) + (item.gst || 0)
+                      : 0;
+                  return (
+                    <tr
+                      key={item.id}
+                      onClick={() => toggleRowSelection(item.id)}
+                      className={[
+                        'cursor-pointer transition-colors duration-100',
+                        selected
+                          ? 'bg-primary-soft hover:bg-primary-soft'
+                          : 'hover:bg-bg'
+                      ].join(' ')}
+                    >
+                      <td
+                        className="px-3 py-2 align-middle"
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        {item.customerName}
-                      </Link>
-                      {!item.customerActive && (
-                        <p className="text-[11px] text-text-muted">Inactive customer</p>
-                      )}
+                        <div className="flex min-h-[40px] items-center justify-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${item.customerName} (${item.loanNumber})`}
+                            checked={selected}
+                            onChange={() => toggleRowSelection(item.id)}
+                            className="h-4 w-4 cursor-pointer rounded border-border-strong text-primary"
+                          />
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 align-middle">
+                        <div className="flex flex-col">
+                          <Link
+                            to={`/admin/customers/${item.customerId}`}
+                            onClick={(event) => event.stopPropagation()}
+                            className="font-medium text-ink hover:text-primary hover:underline"
+                          >
+                            {item.customerName}
+                          </Link>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                            {item.phone && (
+                              <span className="font-mono text-[12px] text-text-muted">
+                                {item.phone}
+                              </span>
+                            )}
+                            {!item.customerActive && (
+                              <span className="rounded-base border border-border bg-bg px-1.5 py-0.5 text-[11px] text-text-muted">
+                                Inactive customer
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 align-middle font-mono text-[13px] text-ink">
+                        {item.loanNumber}
+                      </td>
+                      <td className="px-3 py-2.5 align-middle whitespace-nowrap text-text-muted">
+                        {formatDate(item.dueDate)}
+                      </td>
+                      <td className="px-3 py-2.5 align-middle text-right font-mono tabular-nums text-ink">
+                        {formatPaise(item.emi)}
+                      </td>
+                      <td className="px-3 py-2.5 align-middle">
+                        <Badge status={item.status} />
+                      </td>
+                      <td className="px-3 py-2.5 align-middle text-right font-mono tabular-nums text-ink">
+                        {item.status === 'failed' ? item.lateDays : '-'}
+                      </td>
+                      <td className="px-3 py-2.5 align-middle text-right font-mono tabular-nums">
+                        {item.status === 'failed' ? (
+                          <div className="flex flex-col items-end">
+                            <span className="font-semibold text-ink">
+                              {formatPaise(item.total)}
+                            </span>
+                            {extraCharge > 0 && (
+                              <span className="text-[11px] text-text-muted">
+                                +{formatPaise(extraCharge)} charges
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-text-muted">-</span>
+                        )}
+                      </td>
+                      <td
+                        className="px-3 py-2.5 text-center align-middle"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-center gap-2">
+                          <Button
+                            variant="secondary"
+                            size="admin"
+                            onClick={() => setStatusTarget(item)}
+                          >
+                            Change status
+                          </Button>
+                          {item.status !== 'paid' && (
+                            <Button
+                              variant="secondary"
+                              size="admin"
+                              onClick={() => setAdjustTarget(item)}
+                            >
+                              Adjust charge
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-col gap-3 p-3 md:hidden">
+            {items.map((item) => {
+              const selected = selectedIds.includes(item.id);
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => toggleRowSelection(item.id)}
+                  className={[
+                    'cursor-pointer rounded-base border p-3.5 text-[13px] transition-colors',
+                    selected
+                      ? 'border-primary bg-primary-soft'
+                      : 'border-border bg-bg'
+                  ].join(' ')}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className="-ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${item.customerName}`}
+                          checked={selected}
+                          onChange={() => toggleRowSelection(item.id)}
+                          className="h-4 w-4 rounded border-border-strong text-primary"
+                        />
+                      </span>
+                      <div className="min-w-0">
+                        <Link
+                          to={`/admin/customers/${item.customerId}`}
+                          onClick={(event) => event.stopPropagation()}
+                          className="block truncate text-[14px] font-semibold text-ink hover:text-primary"
+                        >
+                          {item.customerName}
+                        </Link>
+                        {!item.customerActive && (
+                          <p className="text-[11px] text-text-muted">
+                            Inactive customer
+                          </p>
+                        )}
+                      </div>
                     </div>
+                    <Badge status={item.status} />
                   </div>
-                  <Badge status={item.status} />
-                </div>
 
-                <dl className="mt-3 flex flex-col gap-1.5 text-[13px]">
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-text-muted">Loan number</dt>
-                    <dd className="font-mono text-ink">{item.loanNumber}</dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-text-muted">Due date</dt>
-                    <dd className="text-ink">{formatDate(item.dueDate)}</dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-text-muted">EMI</dt>
-                    <dd className="font-mono tabular-nums text-ink">
-                      {formatPaise(item.emi)}
-                    </dd>
-                  </div>
-                  {item.status === 'failed' && (
-                    <>
+                  <dl className="mt-2.5 flex flex-col gap-1.5 border-t border-border pt-2.5">
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-text-muted">Loan number</dt>
+                      <dd className="font-mono text-ink">{item.loanNumber}</dd>
+                    </div>
+                    {item.phone && (
                       <div className="flex justify-between gap-2">
-                        <dt className="text-text-muted">Late days</dt>
-                        <dd className="font-mono text-ink">{item.lateDays}</dd>
+                        <dt className="text-text-muted">Phone</dt>
+                        <dd className="font-mono text-ink">{item.phone}</dd>
                       </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-text-muted">Total due</dt>
-                        <dd className="font-mono tabular-nums font-semibold text-ink">
-                          {formatPaise(item.total)}
-                        </dd>
-                      </div>
-                    </>
-                  )}
-                </dl>
+                    )}
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-text-muted">Due date</dt>
+                      <dd className="text-ink">{formatDate(item.dueDate)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-text-muted">EMI</dt>
+                      <dd className="font-mono tabular-nums text-ink">
+                        {formatPaise(item.emi)}
+                      </dd>
+                    </div>
+                    {item.status === 'failed' && (
+                      <>
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-text-muted">Late days</dt>
+                          <dd className="font-mono text-ink">{item.lateDays}</dd>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-text-muted">Total due</dt>
+                          <dd className="font-mono font-semibold tabular-nums text-ink">
+                            {formatPaise(item.total)}
+                          </dd>
+                        </div>
+                      </>
+                    )}
+                  </dl>
 
-                <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">
-                  <Button
-                    variant="secondary"
-                    size="admin"
-                    onClick={() => openStatusModal(item)}
+                  <div
+                    className="mt-3 flex flex-wrap gap-2 border-t border-border pt-2.5"
+                    onClick={(event) => event.stopPropagation()}
                   >
-                    Change status
-                  </Button>
-                  {item.status !== 'paid' && (
                     <Button
                       variant="secondary"
                       size="admin"
-                      onClick={() => setAdjustTarget(item)}
+                      onClick={() => setStatusTarget(item)}
                     >
-                      Adjust charge
+                      Change status
                     </Button>
-                  )}
+                    {item.status !== 'paid' && (
+                      <Button
+                        variant="secondary"
+                        size="admin"
+                        onClick={() => setAdjustTarget(item)}
+                      >
+                        Adjust charge
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              </Card>
-            ))}
+              );
+            })}
           </div>
 
-          <div className="flex items-center justify-between text-[13px] text-text-muted">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 py-3 text-[13px] text-text-muted">
             <span>
               Page {page} of {totalPages} ({total} total)
             </span>
@@ -605,65 +709,18 @@ export default function MonthlyTrackingPage() {
               </Button>
             </div>
           </div>
-        </>
+        </div>
       )}
 
-      <Modal
+      <ChangeStatusModal
         open={Boolean(statusTarget)}
+        emi={statusTarget}
         onClose={() => setStatusTarget(null)}
-        title="Change EMI status"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              size="admin"
-              disabled={statusSaving}
-              onClick={() => setStatusTarget(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              form="change-emi-status-form"
-              size="admin"
-              loading={statusSaving}
-            >
-              Save status
-            </Button>
-          </>
-        }
-      >
-        <form id="change-emi-status-form" onSubmit={handleStatusSubmit} className="flex flex-col gap-4">
-          {statusTarget && (
-            <p className="text-[13px] text-text-muted">
-              {statusTarget.customerName} ({statusTarget.loanNumber}) —{' '}
-              {formatMonth(statusTarget.month)}
-            </p>
-          )}
-          <Select
-            label="New status"
-            size="admin"
-            value={nextStatus}
-            onChange={(e) => setNextStatus(e.target.value)}
-            options={[
-              { value: 'failed', label: 'Failed' },
-              { value: 'pending', label: 'Pending' },
-              { value: 'paid', label: 'Paid (manual)' }
-            ]}
-          />
-          {requiresReason && (
-            <Input
-              label="Reason"
-              size="admin"
-              required
-              hint="Minimum 5 characters"
-              value={statusReason}
-              onChange={(e) => setStatusReason(e.target.value)}
-            />
-          )}
-          {statusError && <p className="text-[12px] text-failed">{statusError}</p>}
-        </form>
-      </Modal>
+        onSaved={() => {
+          loadEmis();
+          refreshAwaitingCount();
+        }}
+      />
 
       <Modal
         open={Boolean(bulkConfirmStatus)}
@@ -691,7 +748,8 @@ export default function MonthlyTrackingPage() {
       >
         <p className="text-[14px] text-ink">
           Update {selectedIds.length} selected EMI(s) to{' '}
-          <strong>{bulkConfirmStatus}</strong>? Any rows already marked Paid will be skipped.
+          <strong>{bulkConfirmStatus}</strong>? Any rows already marked Paid will
+          be skipped.
         </p>
       </Modal>
 

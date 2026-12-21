@@ -60,12 +60,12 @@ export function Modal({ open, onClose, title, children, footer }) {
       }
     }
 
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const previousOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
     document.addEventListener('keydown', handleKeyDown);
 
     return () => {
-      document.body.style.overflow = previousOverflow;
+      document.documentElement.style.overflow = previousOverflow;
       document.removeEventListener('keydown', handleKeyDown);
       if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
         previousFocusRef.current.focus();
@@ -79,7 +79,7 @@ export function Modal({ open, onClose, title, children, footer }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-backdrop sm:items-center sm:p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -92,9 +92,9 @@ export function Modal({ open, onClose, title, children, footer }) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="w-full max-w-[480px] rounded-t-modal border border-border bg-surface shadow-modal sm:rounded-modal"
+        className="flex max-h-[90vh] w-full max-w-[480px] flex-col rounded-t-modal border border-border bg-surface shadow-modal sm:rounded-modal"
       >
-        <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6">
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3 sm:px-6">
           <h2 id={titleId} className="text-[16px] font-semibold text-ink">
             {title}
           </h2>
@@ -107,9 +107,9 @@ export function Modal({ open, onClose, title, children, footer }) {
             <X size={20} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
-        <div className="px-4 py-4 sm:px-6">{children}</div>
+        <div className="overflow-y-auto px-4 py-4 sm:px-6">{children}</div>
         {footer && (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 pb-[calc(12px+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 pb-[calc(12px+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3">
             {footer}
           </div>
         )}

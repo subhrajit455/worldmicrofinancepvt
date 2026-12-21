@@ -34,7 +34,7 @@ MongoDB with Mongoose. One model file per collection in `backend/src/models/`. M
 | lockedUntil | Date | set after repeated failures |
 | lastLoginAt | Date | |
 
-Indexes: `email` unique.
+Indexes: `email` unique; `{ role, isActive }`.
 
 ### 2.2 Customer (`customers`)
 
@@ -51,7 +51,7 @@ Indexes: `email` unique.
 | isActive | Boolean | default `true` |
 | createdBy | ObjectId | ref AdminUser |
 
-Indexes: `loanNumber` unique; `phone`; text or prefix index on `name` for search.
+Indexes: `loanNumber` unique; `phone`; text index on `name`; `{ createdAt }`; `{ isActive, createdAt }`.
 
 Due day is limited to 1 to 28 so every month has the date.
 
@@ -78,7 +78,7 @@ One document per customer per month.
 | statusUpdatedBy | ObjectId | ref AdminUser |
 | statusUpdatedAt | Date | |
 
-Indexes: unique `{ customerId, month }`; `{ month, status }`; `loanNumber`; `{ customerId, status }`.
+Indexes: unique `{ customerId, month }`; `{ month, status }`; `{ status, dueDate, loanNumber }`; `{ month, status, dueDate, loanNumber }`; `loanNumber`; `{ customerId, status }`.
 
 Rule: when `status` is `paid` and `paidVia` is `razorpay`, only a SuperAdmin override (with reason, logged) may change it.
 
@@ -115,12 +115,20 @@ A single document, key `default`, created by the seed script with `mode: per_day
 | status | String | `created`, `paid`, `expired` |
 | method | String | from Razorpay, for example `upi`, `card` |
 | lastFailureReason | String | from a `payment.failed` event; the order stays open for retry |
-| receiptNo | String | unique, sparse, for example `RCP-2026-000123` |
+| lastFailureCode | String | Razorpay error code from a `payment.failed` event |
+| reviewFlag | String | optional: `amount_mismatch` or `emi_already_paid` |
+| reviewResolved.by | ObjectId | ref AdminUser, who resolved the review flag |
+| reviewResolved.at | Date | when the review flag was resolved |
+| reviewResolved.note | String | resolver's note, minimum 5 characters |
+| receiptNo | String | unique, sparse, for example `RCP-2026-000123` (year from IST, 6 digit zero padded) |
+| receiptEmail.status | String | `sent`, `failed` or `skipped` |
+| receiptEmail.at | Date | when the receipt email was attempted |
+| receiptEmail.errorCode | String | SMTP error code when status is `failed`; never the message body or SMTP details |
 | paidAt | Date | |
 | webhookEventIds | [String] | Razorpay event IDs already processed |
-| rawEvent | Mixed | the verified webhook payload that confirmed the payment |
+| rawEvent | Mixed | sanitised subset of the Razorpay webhook payload: `id`, `order_id`, `amount`, `currency`, `status`, `method`, `captured`, `error_code`, `error_description`, `created_at` only |
 
-Indexes: `orderId` unique; `paymentId` unique sparse; `receiptNo` unique sparse; `{ customerId, status }`; `createdAt` descending.
+Indexes: `orderId` unique; `paymentId` unique sparse; `receiptNo` unique sparse; `{ customerId, status }`; partial unique `{ customerId: 1 }` where `status = "created"` (one open order per customer); `{ status, paidAt }`; `loanNumber`; sparse `{ reviewFlag, "reviewResolved.at" }`; `createdAt` descending.
 
 A `created` order is set to `expired` when the customer's amount changes or a newer order replaces it.
 
@@ -137,7 +145,7 @@ A `created` order is set to `expired` when the customer's amount changes or a ne
 | lastSentAt | Date | enforces the 60-second cooldown |
 | verifiedAt | Date | set on success; the session cannot be reused |
 
-Indexes: `loanNumber`; TTL index on `expiresAt` (expireAfterSeconds 3600) so old sessions clean themselves up.
+Indexes: `loanNumber`; `{ loanNumber, createdAt }`; TTL index on `expiresAt` (expireAfterSeconds 3600) so old sessions clean themselves up.
 
 Lookup only creates a session when the loan exists and has a failed EMI. The API response is identical either way.
 
@@ -151,7 +159,7 @@ Append-only.
 | actor.name | String | copied so the log survives renames, optional |
 | actor.role | String | optional |
 | action | String | for example `customer.create`, `emi.status_change`, `charge.settings_update`, `charge.adjust`, `auth.login`, `staff.create` |
-| entity | String | `customer`, `emi`, `charge_settings`, `staff`, `auth`, `payment` |
+| entity | String | `customer`, `emi`, `charge_settings`, `staff`, `auth`, `payment`, `report` |
 | entityId | ObjectId | optional |
 | before | Mixed | values before the change, with secrets removed |
 | after | Mixed | values after the change, with secrets removed |
@@ -164,7 +172,7 @@ Indexes: `createdAt` descending; `{ entity, entityId }`; `{ "actor.id", createdA
 
 ### 2.8 Counter (`counters`)
 
-Generates receipt numbers safely under concurrent webhooks.
+Generates receipt numbers safely under concurrent webhooks. Receipt number format `RCP-2026-000123` (year from IST, 6 digit zero padded).
 
 | Field | Type | Notes |
 |---|---|---|

@@ -154,6 +154,7 @@ export default function BulkUploadPage() {
             ref={fileInputRef}
             type="file"
             accept=".xlsx,.csv"
+            aria-label="Choose spreadsheet file"
             className="sr-only"
             onChange={(e) => selectFile(e.target.files?.[0] || null)}
           />

@@ -162,4 +162,67 @@ export const bulkUploadQueryValidator = {
     .strict()
 };
 
+const monthSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Month must be in YYYY-MM format');
+
+export const generateCustomerEmisValidator = {
+  params: z.object({ id: objectIdSchema }).strict(),
+  body: z
+    .object({
+      throughMonth: monthSchema.optional(),
+      markEarlierPaid: z
+        .object({
+          beforeMonth: monthSchema,
+          reason: z
+            .string()
+            .trim()
+            .min(5, 'Reason must be at least 5 characters')
+            .max(500)
+        })
+        .strict()
+        .optional()
+    })
+    .strict()
+};
+
+export const updateCustomerMonthEmiStatusValidator = {
+  params: z
+    .object({
+      id: objectIdSchema,
+      month: monthSchema
+    })
+    .strict(),
+  body: z
+    .object({
+      status: z.enum(['pending', 'failed', 'paid']),
+      reason: z.string().trim().max(500).optional()
+    })
+    .strict()
+};
+
+export const bulkUpdateCustomerMonthsStatusValidator = {
+  params: z.object({ id: objectIdSchema }).strict(),
+  body: z
+    .object({
+      months: z
+        .array(monthSchema)
+        .min(1, 'Select at least one month')
+        .max(120, 'Maximum 120 months per update'),
+      status: z.enum(['pending', 'failed', 'paid']),
+      reason: z.string().trim().max(500).optional()
+    })
+    .strict()
+    .superRefine((data, ctx) => {
+      if (data.status === 'paid' && (!data.reason || data.reason.trim().length < 5)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['reason'],
+          message: 'Reason (at least 5 characters) is required when marking EMIs as paid'
+        });
+      }
+    })
+};
+
 export { noFormulaInjection };

@@ -1,4 +1,5 @@
 import { httpClient } from '../../shared/services/httpClient.js';
+import { downloadBlob } from '../../shared/utils/download.js';
 
 export async function listCustomers(params, options = {}) {
   const res = await httpClient.get('/admin/customers', {
@@ -15,6 +16,27 @@ export async function getCustomer(id) {
 
 export async function getCustomerBreakdown(id) {
   const res = await httpClient.get(`/admin/customers/${id}/breakdown`);
+  return res.data.data;
+}
+
+export async function generateCustomerEmis(id, payload = {}) {
+  const res = await httpClient.post(`/admin/customers/${id}/emis/generate`, payload);
+  return res.data.data;
+}
+
+export async function updateCustomerMonthEmiStatus(customerId, month, payload) {
+  const res = await httpClient.put(
+    `/admin/customers/${customerId}/emis/${month}/status`,
+    payload
+  );
+  return res.data.data;
+}
+
+export async function bulkUpdateCustomerMonthsStatus(customerId, payload) {
+  const res = await httpClient.put(
+    `/admin/customers/${customerId}/emis/bulk-status`,
+    payload
+  );
   return res.data.data;
 }
 
@@ -68,15 +90,12 @@ export async function uploadImport(file) {
 }
 
 export async function downloadTemplate() {
-  const res = await httpClient.get('/admin/customers/bulk-upload/template', {
-    responseType: 'blob'
-  });
-  const url = URL.createObjectURL(res.data);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'customer-template.xlsx';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  return downloadBlob(
+    () =>
+      httpClient.get('/admin/customers/bulk-upload/template', {
+        responseType: 'blob',
+        timeout: 60000
+      }),
+    'customer-template.xlsx'
+  );
 }

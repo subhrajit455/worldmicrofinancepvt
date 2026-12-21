@@ -43,10 +43,12 @@ export function ToastProvider({ children }) {
 
       setToasts((prev) => [...prev, { id, type, message }]);
 
-      const timer = setTimeout(() => {
-        dismiss(id);
-      }, 4000);
-      timersRef.current.set(id, timer);
+      if (type !== 'error') {
+        const timer = setTimeout(() => {
+          dismiss(id);
+        }, 4000);
+        timersRef.current.set(id, timer);
+      }
     },
     [dismiss]
   );
@@ -84,7 +86,7 @@ export function ToastProvider({ children }) {
                 type="button"
                 onClick={() => dismiss(item.id)}
                 aria-label="Dismiss notification"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-base text-current hover:opacity-75"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-base text-current hover:opacity-75"
               >
                 <X size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>

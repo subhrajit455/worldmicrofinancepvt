@@ -10,6 +10,14 @@ const STATUS_STYLES = {
   pending: {
     label: 'Pending',
     classes: 'bg-pending-bg text-pending'
+  },
+  expired: {
+    label: 'Expired',
+    classes: 'border border-border text-text-muted'
+  },
+  review: {
+    label: 'Needs review',
+    classes: 'bg-pending-bg text-pending'
   }
 };
 

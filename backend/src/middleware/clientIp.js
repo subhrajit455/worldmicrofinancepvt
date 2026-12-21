@@ -69,25 +69,31 @@ function isLoopbackIp(ip) {
   return normalized === '127.0.0.1' || normalized === '::1';
 }
 
-function getRightmostForwardedIp(headerValue) {
+function getSingleHeaderIp(headerValue) {
   if (!headerValue || typeof headerValue !== 'string') {
     return '';
   }
-  const parts = headerValue.split(',').map((part) => normalizeIp(part)).filter(Boolean);
-  return parts.length > 0 ? parts[parts.length - 1] : '';
+  const candidate = normalizeIp(headerValue);
+  return net.isIP(candidate) ? candidate : '';
 }
 
 export function resolveClientIp(req) {
   const socketIp = normalizeIp(req.socket?.remoteAddress || '');
 
   if (env.TRUST_CLOUDFLARE) {
-    const trustedDirectPeer = isCloudflareIp(socketIp);
-    const trustedViaLocalNginx =
-      isLoopbackIp(socketIp) && isCloudflareIp(getRightmostForwardedIp(req.headers['x-forwarded-for']));
+    // Behind local Nginx with real_ip_header CF-Connecting-IP and Cloudflare set_real_ip_from ranges:
+    // Nginx sets X-Real-IP to $remote_addr, overwriting any client-supplied value.
+    if (isLoopbackIp(socketIp)) {
+      const nginxRealIp = getSingleHeaderIp(req.headers['x-real-ip']);
+      if (nginxRealIp) {
+        return nginxRealIp;
+      }
+      return socketIp || 'unknown';
+    }
 
-    if (trustedDirectPeer || trustedViaLocalNginx) {
-      const cfIp = normalizeIp(req.headers['cf-connecting-ip']);
-      if (net.isIP(cfIp)) {
+    if (isCloudflareIp(socketIp)) {
+      const cfIp = getSingleHeaderIp(req.headers['cf-connecting-ip']);
+      if (cfIp) {
         return cfIp;
       }
     }

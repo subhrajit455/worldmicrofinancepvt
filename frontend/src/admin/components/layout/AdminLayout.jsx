@@ -1,12 +1,31 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Activity, CalendarDays, LogOut, Menu, Settings, Shield, User, Users, X } from 'lucide-react';
+import {
+  Activity,
+  CalendarDays,
+  Clock,
+  CreditCard,
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Settings,
+  Shield,
+  User,
+  Users,
+  X
+} from 'lucide-react';
 import { useAuthStore } from '../../store/authStore.js';
-import { Button } from '../../../shared/components/ui/index.js';
+import { useAwaitingCountStore } from '../../store/awaitingCountStore.js';
+import { BrandMark, Button } from '../../../shared/components/ui/index.js';
 
 const PRIMARY_NAV = [
+  { label: 'Dashboard', to: '/admin', icon: LayoutDashboard, exact: true },
+  { label: 'To update', to: '/admin/updates', icon: Clock },
   { label: 'Customers', to: '/admin/customers', icon: Users },
   { label: 'Monthly Tracking', to: '/admin/tracking', icon: CalendarDays },
+  { label: 'Payments', to: '/admin/payments', icon: CreditCard },
+  { label: 'Reports', to: '/admin/reports', icon: FileText },
   { label: 'Account', to: '/admin/account', icon: User }
 ];
 
@@ -16,35 +35,45 @@ const SUPERADMIN_NAV = [
   { label: 'Activity Log', to: '/admin/activity-log', icon: Activity }
 ];
 
-function SidebarContent({ currentPath, role, mustChangePassword }) {
+function SidebarContent({ currentPath, role, mustChangePassword, awaitingCount }) {
   function renderLink(item) {
     const Icon = item.icon;
-    const isActive =
-      currentPath === item.to || currentPath.startsWith(`${item.to}/`);
+    const isActive = item.exact
+      ? currentPath === item.to || currentPath === `${item.to}/`
+      : currentPath === item.to || currentPath.startsWith(`${item.to}/`);
+    const showBadge = item.to === '/admin/updates' && awaitingCount > 0;
+    const badgeLabel = awaitingCount > 99 ? '99+' : String(awaitingCount);
 
     return (
       <Link
         key={item.to}
         to={item.to}
         className={[
-          'flex min-h-[44px] items-center gap-3 rounded-base px-3 py-2 text-[14px] transition-colors duration-150',
+          'flex min-h-[44px] items-center justify-between gap-2 rounded-base px-3 py-2 text-[14px] transition-colors duration-150',
           isActive
             ? 'bg-primary-soft font-medium text-primary'
             : 'text-ink hover:bg-bg'
         ].join(' ')}
       >
-        <Icon size={20} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-        <span>{item.label}</span>
+        <span className="flex min-w-0 items-center gap-3">
+          <Icon size={20} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{item.label}</span>
+        </span>
+        {showBadge && (
+          <span className="inline-flex shrink-0 items-center rounded-base border border-border bg-bg px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink">
+            {badgeLabel}
+          </span>
+        )}
       </Link>
     );
   }
 
   return (
     <div className="flex h-full flex-col">
-      <div className="h-[2px] w-full bg-accent" aria-hidden="true" />
-      <div className="flex h-14 items-center border-b border-border px-4">
-        <span className="text-[16px] font-semibold text-ink">Recovery Admin</span>
+      <div className="flex min-h-14 items-center px-4 py-2">
+        <BrandMark />
       </div>
+      <div className="h-[3px] w-full bg-accent" aria-hidden="true" />
       {!mustChangePassword && (
         <nav aria-label="Admin navigation" className="flex-1 overflow-y-auto px-3 py-4">
           <div className="flex flex-col gap-1">{PRIMARY_NAV.map(renderLink)}</div>
@@ -69,8 +98,30 @@ export function AdminLayout({ title = 'Admin Portal', children }) {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const role = useAuthStore((s) => s.role);
+  const roleLabel = role === 'superadmin' ? 'Super admin' : 'Staff';
   const mustChangePassword = useAuthStore((s) => s.mustChangePassword);
   const logout = useAuthStore((s) => s.logout);
+  const awaitingCount = useAwaitingCountStore((s) => s.count);
+  const refreshAwaitingCount = useAwaitingCountStore((s) => s.refreshCount);
+
+  useEffect(() => {
+    if (!user || mustChangePassword) {
+      return undefined;
+    }
+
+    refreshAwaitingCount();
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        refreshAwaitingCount();
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [user, mustChangePassword, refreshAwaitingCount]);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -103,17 +154,18 @@ export function AdminLayout({ title = 'Admin Portal', children }) {
 
   return (
     <div className="flex min-h-screen bg-bg text-ink">
-      <aside className="hidden w-[240px] shrink-0 border-r border-border bg-surface lg:block">
+      <aside className="hidden w-[240px] shrink-0 border-r border-border bg-surface lg:sticky lg:top-0 lg:block lg:h-screen">
         <SidebarContent
           currentPath={location.pathname}
           role={role}
           mustChangePassword={mustChangePassword}
+          awaitingCount={awaitingCount}
         />
       </aside>
 
       {drawerOpen && (
         <div
-          className="fixed inset-0 z-50 flex bg-ink/40 lg:hidden"
+          className="fixed inset-0 z-50 flex bg-backdrop lg:hidden"
           onClick={(event) => {
             if (event.target === event.currentTarget) {
               setDrawerOpen(false);
@@ -138,6 +190,7 @@ export function AdminLayout({ title = 'Admin Portal', children }) {
               currentPath={location.pathname}
               role={role}
               mustChangePassword={mustChangePassword}
+              awaitingCount={awaitingCount}
             />
           </div>
         </div>
@@ -155,17 +208,25 @@ export function AdminLayout({ title = 'Admin Portal', children }) {
               >
                 <Menu size={20} strokeWidth={1.5} aria-hidden="true" />
               </button>
-              <h1 className="truncate text-[16px] font-semibold text-ink lg:text-[20px]">
+              <div className="min-w-0 lg:hidden">
+                <BrandMark />
+              </div>
+              <h1 className="hidden truncate text-[16px] font-semibold text-ink lg:block lg:text-[20px]">
                 {title}
               </h1>
             </div>
             {user && (
               <div className="flex shrink-0 items-center gap-2 sm:gap-3">
                 <div className="hidden text-right sm:block">
-                  <p className="text-[13px] font-medium leading-tight text-ink">{user.name}</p>
-                  <p className="text-[12px] leading-tight text-text-muted">
-                    {user.role === 'superadmin' ? 'SuperAdmin' : 'Staff'}
-                  </p>
+                  {(user.name || '').trim().toLowerCase().replace(/\s+/g, '') ===
+                  roleLabel.toLowerCase().replace(/\s+/g, '') ? (
+                    <p className="text-[13px] font-medium leading-tight text-ink">{roleLabel}</p>
+                  ) : (
+                    <>
+                      <p className="text-[13px] font-medium leading-tight text-ink">{user.name}</p>
+                      <p className="text-[12px] leading-tight text-text-muted">{roleLabel}</p>
+                    </>
+                  )}
                 </div>
                 <Button
                   variant="secondary"

@@ -34,12 +34,14 @@ router.post(
   '/logout',
   requireJsonContentType,
   asyncHandler(authAdmin),
+  validate(),
   asyncHandler(authController.logout)
 );
 
 router.get(
   '/me',
   asyncHandler(authAdmin),
+  validate(),
   asyncHandler(authController.getMe)
 );
 
@@ -55,6 +57,7 @@ router.post(
   '/2fa/setup',
   requireJsonContentType,
   asyncHandler(authAdmin),
+  validate(),
   asyncHandler(authController.setupTwoFactor)
 );
 

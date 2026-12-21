@@ -1,21 +1,23 @@
 :root {
   /* Colour tokens */
-  --color-ink: #14213D;
-  --color-text-muted: #5B6678;
-  --color-primary: #1B4F8F;
-  --color-primary-hover: #153F73;
-  --color-primary-soft: #E8EFF8;
-  --color-bg: #F5F6F8;
+  --color-ink: #0F1B3D;
+  --color-text-muted: #55627A;
+  --color-primary: #0A2C8F;
+  --color-primary-hover: #082273;
+  --color-primary-soft: #E8EDF8;
+  --color-bg: #F4F6FA;
   --color-surface: #FFFFFF;
-  --color-border: #DDE1E7;
-  --color-border-strong: #B8C0CC;
+  --color-border: #DCE1EA;
+  --color-border-strong: #B5BECC;
+  --color-accent: #D9A520;
+  --color-accent-soft: #FBF3DC;
   --color-paid: #177245;
   --color-paid-bg: #E6F4EC;
   --color-failed: #B3261E;
   --color-failed-bg: #FBEAE8;
-  --color-pending: #9A5B00;
+  --color-pending: #8A5200;
   --color-pending-bg: #FDF1DC;
-  --color-accent: #E8A317;
+  --color-backdrop: rgba(15, 27, 61, 0.4);
 
   /* Typography */
   --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -44,7 +46,7 @@
   /* Shape & elevation */
   --radius-base: 6px;
   --radius-modal: 10px;
-  --shadow-modal: 0 12px 32px rgba(20, 33, 61, 0.14);
+  --shadow-modal: 0 12px 32px rgba(15, 27, 61, 0.14);
 
   /* Motion */
   --transition-fast: 150ms cubic-bezier(0.2, 0, 0, 1);

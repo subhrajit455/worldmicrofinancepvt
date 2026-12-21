@@ -1,11 +1,18 @@
+import mongoose from 'mongoose';
 import { Customer } from '../models/Customer.js';
 import { MonthlyEmi } from '../models/MonthlyEmi.js';
 import { AppError } from '../utils/appError.js';
-import { formatUtcDate, todayIst, todayIstString } from '../utils/dates.js';
+import {
+  formatUtcDate,
+  getScheduledMonths,
+  todayIst,
+  todayIstString
+} from '../utils/dates.js';
 import { logActivity } from './activityLogger.js';
 import { computeBreakdown, computeLateDays } from './chargeCalculator.js';
 import { getSettings } from './chargeSettingsService.js';
 import { formatEmiItem } from './emiService.js';
+import { createDueRowsForCustomer } from './emiScheduleService.js';
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -66,22 +73,103 @@ export async function getCustomerById(id) {
     getSettings()
   ]);
 
+  const paymentIds = emis
+    .map((emi) => emi.paymentId)
+    .filter(Boolean);
+  const receiptByPaymentId = new Map();
+
+  if (paymentIds.length > 0 && mongoose.connection.db) {
+    const paymentDocs = await mongoose.connection.db
+      .collection('payments')
+      .find({ _id: { $in: paymentIds } })
+      .project({ _id: 1, receiptNo: 1 })
+      .toArray();
+    for (const p of paymentDocs) {
+      receiptByPaymentId.set(String(p._id), p.receiptNo || null);
+    }
+  }
+
   const today = todayIst();
+  const todayStr = todayIstString();
   const customerPlain = customer.toJSON();
   const customerInfo = {
     _id: customer._id,
     name: customer.name,
     phone: customer.phone,
-    isActive: customer.isActive,
-    loanStartDate: customer.loanStartDate,
-    durationMonths: customer.durationMonths,
-    emiDueDay: customer.emiDueDay,
-    emiAmount: customer.emiAmount
+    isActive: customer.isActive
   };
+
+  const formattedEmis = emis.map((emi) => ({
+    ...formatEmiItem(emi, customerInfo, { today, settings }),
+    receiptNo: emi.paymentId
+      ? receiptByPaymentId.get(String(emi.paymentId)) || null
+      : null
+  }));
+
+  const emiByMonth = new Map(formattedEmis.map((emi) => [emi.month, emi]));
+  const scheduled = getScheduledMonths(customer);
+
+  const progress = {
+    totalMonths: customer.durationMonths,
+    paid: 0,
+    failed: 0,
+    pending: 0,
+    upcoming: 0,
+    missing: 0
+  };
+
+  const schedule = scheduled.map((entry) => {
+    const dueDateStr = formatUtcDate(entry.dueDate);
+    const existing = emiByMonth.get(entry.month);
+
+    if (existing) {
+      if (existing.status === 'paid') progress.paid += 1;
+      else if (existing.status === 'failed') progress.failed += 1;
+      else if (existing.status === 'pending') progress.pending += 1;
+
+      return {
+        month: entry.month,
+        dueDate: existing.dueDate,
+        emi: existing.emi,
+        emiId: existing.id,
+        status: existing.status,
+        paidAt: existing.paidAt,
+        paidVia: existing.paidVia,
+        receiptNo: existing.receiptNo,
+        adjustment: existing.adjustment,
+        lateDays: existing.lateDays,
+        charges: existing.charges,
+        gst: existing.gst,
+        total: existing.total,
+        state: 'created'
+      };
+    }
+
+    const isMissing = dueDateStr <= todayStr;
+    if (isMissing) {
+      progress.missing += 1;
+    } else {
+      progress.upcoming += 1;
+    }
+
+    return {
+      month: entry.month,
+      dueDate: dueDateStr,
+      emi: customer.emiAmount,
+      emiId: null,
+      status: null,
+      paidAt: null,
+      paidVia: null,
+      receiptNo: null,
+      state: isMissing ? 'missing' : 'upcoming'
+    };
+  });
 
   return {
     ...customerPlain,
-    emis: emis.map((emi) => formatEmiItem(emi, customerInfo, { today, settings }))
+    progress,
+    schedule,
+    emis: formattedEmis
   };
 }
 
@@ -154,6 +242,8 @@ export async function createCustomer({ data, actor, req }) {
   }
 
   const payload = created.toJSON();
+  await createDueRowsForCustomer(created);
+
   await logActivity({
     actor,
     action: 'customer.create',
@@ -201,6 +291,21 @@ export async function updateCustomer({ id, data, actor, req }) {
     }
   }
 
+  const scheduleLockedFields = ['loanStartDate', 'durationMonths', 'emiDueDay'];
+  const touchesSchedule = scheduleLockedFields.some(
+    (field) => field in changedAfter
+  );
+  if (touchesSchedule) {
+    const hasEmis = await MonthlyEmi.exists({ customerId: target._id });
+    if (hasEmis) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'The loan schedule cannot be changed because EMI records already exist. Contact support.'
+      );
+    }
+  }
+
   const prevActive = target.isActive;
   const activeChanged =
     data.isActive !== undefined && data.isActive !== prevActive;
@@ -210,6 +315,10 @@ export async function updateCustomer({ id, data, actor, req }) {
   }
 
   await target.save();
+
+  if (activeChanged && data.isActive === true) {
+    await createDueRowsForCustomer(target);
+  }
 
   if (Object.keys(changedAfter).length > 0) {
     await logActivity({

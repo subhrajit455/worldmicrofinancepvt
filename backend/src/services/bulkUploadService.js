@@ -14,6 +14,7 @@ import {
   phoneSchema
 } from '../validators/customerValidator.js';
 import { logActivity } from './activityLogger.js';
+import { createDueRowsForCustomers } from './emiScheduleService.js';
 
 const MAX_DATA_ROWS = 2000;
 const MAX_RETURNED_ERRORS = 500;
@@ -408,6 +409,7 @@ export async function processBulkUpload({ file, dryRun, actor, req }) {
   }
 
   let importedRows = 0;
+  let insertedDocs = [];
   if (candidates.length > 0) {
     const docsToInsert = candidates.map((c) => ({
       ...c.doc,
@@ -416,17 +418,25 @@ export async function processBulkUpload({ file, dryRun, actor, req }) {
     }));
 
     try {
-      const inserted = await Customer.insertMany(docsToInsert, { ordered: false });
-      importedRows = inserted.length;
+      insertedDocs = await Customer.insertMany(docsToInsert, { ordered: false });
+      importedRows = insertedDocs.length;
     } catch (err) {
-      const writeErrors = Array.isArray(err?.writeErrors) ? err.writeErrors : [];
+      const rawWriteErrors = err?.writeErrors;
+      const writeErrors = Array.isArray(rawWriteErrors)
+        ? rawWriteErrors
+        : rawWriteErrors
+          ? [rawWriteErrors]
+          : [];
       if (writeErrors.length === 0 && err?.code !== 11000) {
         throw err;
       }
 
       const duplicateErrors = [];
+      const failedIndices = new Set();
       for (const writeErr of writeErrors) {
-        if (writeErr.code === 11000 && Number.isInteger(writeErr.index)) {
+        const code = writeErr?.code ?? writeErr?.err?.code;
+        if (code === 11000 && Number.isInteger(writeErr?.index)) {
+          failedIndices.add(writeErr.index);
           const failedCandidate = candidates[writeErr.index];
           if (failedCandidate) {
             duplicateErrors.push({
@@ -438,12 +448,25 @@ export async function processBulkUpload({ file, dryRun, actor, req }) {
         }
       }
 
+      const succeededLoanNumbers = candidates
+        .filter((_, idx) => !failedIndices.has(idx))
+        .map((c) => c.doc.loanNumber);
+
+      if (Array.isArray(err?.insertedDocs) && err.insertedDocs.length > 0) {
+        insertedDocs = err.insertedDocs;
+      } else if (succeededLoanNumbers.length > 0) {
+        insertedDocs = await Customer.find({
+          loanNumber: { $in: succeededLoanNumbers }
+        }).lean();
+      }
+
       importedRows = candidates.length - duplicateErrors.length;
       allErrors.push(...duplicateErrors);
       allErrors.sort((a, b) => a.row - b.row);
     }
   }
 
+  const { created: rowsCreated } = await createDueRowsForCustomers(insertedDocs);
   const skippedRows = dataRows.length - importedRows;
 
   await logActivity({
@@ -454,7 +477,8 @@ export async function processBulkUpload({ file, dryRun, actor, req }) {
       filename: file.originalname,
       totalRows: dataRows.length,
       importedRows,
-      skippedRows
+      skippedRows,
+      rowsCreated
     },
     req
   });

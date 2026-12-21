@@ -13,13 +13,15 @@ export default {
         surface: 'var(--color-surface)',
         border: 'var(--color-border)',
         'border-strong': 'var(--color-border-strong)',
+        accent: 'var(--color-accent)',
+        'accent-soft': 'var(--color-accent-soft)',
         paid: 'var(--color-paid)',
         'paid-bg': 'var(--color-paid-bg)',
         failed: 'var(--color-failed)',
         'failed-bg': 'var(--color-failed-bg)',
         pending: 'var(--color-pending)',
         'pending-bg': 'var(--color-pending-bg)',
-        accent: 'var(--color-accent)'
+        backdrop: 'var(--color-backdrop)'
       },
       fontFamily: {
         sans: ['var(--font-sans)'],

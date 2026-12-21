@@ -37,6 +37,63 @@ export function todayIstString() {
   return istDateFormatter.format(new Date());
 }
 
+export function formatIstDate(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    return '';
+  }
+  return istDateFormatter.format(date);
+}
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+export function istDayRange(dateStr) {
+  const utcDay = parseIsoDateString(dateStr);
+  if (!utcDay) {
+    return null;
+  }
+  const start = new Date(utcDay.getTime() - IST_OFFSET_MS);
+  const nextStart = new Date(start.getTime() + MS_PER_DAY);
+  return { start, nextStart };
+}
+
+export function istMonthRange(monthStr) {
+  const match = MONTH_RE.exec(String(monthStr || '').trim());
+  if (!match) {
+    return null;
+  }
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  if (month < 1 || month > 12) {
+    return null;
+  }
+  const firstUtc = buildUtcMidnight(year, month, 1);
+  if (!firstUtc) {
+    return null;
+  }
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const nextUtc = buildUtcMidnight(nextYear, nextMonth, 1);
+  return {
+    start: new Date(firstUtc.getTime() - IST_OFFSET_MS),
+    nextStart: new Date(nextUtc.getTime() - IST_OFFSET_MS)
+  };
+}
+
+export function istRangeFromDates(fromStr, toStr) {
+  const fromRange = fromStr ? istDayRange(fromStr) : null;
+  const toRange = toStr ? istDayRange(toStr) : null;
+  if (fromStr && !fromRange) {
+    return null;
+  }
+  if (toStr && !toRange) {
+    return null;
+  }
+  return {
+    start: fromRange ? fromRange.start : null,
+    nextStart: toRange ? toRange.nextStart : null
+  };
+}
+
 export function todayIst() {
   return parseIsoDateString(todayIstString());
 }
@@ -55,10 +112,9 @@ export function daysBetweenUtc(fromDate, toDate) {
   return Math.round((to.getTime() - from.getTime()) / MS_PER_DAY);
 }
 
-export function getDueDateForMonth(customer, month) {
-  const match = MONTH_RE.exec(String(month || '').trim());
-  if (!match || !customer?.loanStartDate) {
-    return null;
+export function getScheduledMonths(customer) {
+  if (!customer?.loanStartDate || !Number.isInteger(customer.durationMonths) || customer.durationMonths < 1) {
+    return [];
   }
 
   const startDate =
@@ -66,22 +122,17 @@ export function getDueDateForMonth(customer, month) {
       ? customer.loanStartDate
       : parseIsoDateString(String(customer.loanStartDate));
   if (!startDate) {
-    return null;
+    return [];
   }
 
-  const targetYear = Number.parseInt(match[1], 10);
-  const targetMonth = Number.parseInt(match[2], 10);
-  if (targetMonth < 1 || targetMonth > 12) {
-    return null;
+  const dueDay = customer.emiDueDay;
+  if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) {
+    return [];
   }
 
   const startYear = startDate.getUTCFullYear();
   const startMonthIdx = startDate.getUTCMonth();
   const startDay = startDate.getUTCDate();
-  const dueDay = customer.emiDueDay;
-  if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) {
-    return null;
-  }
 
   let firstYear = startYear;
   let firstMonthIdx = dueDay > startDay ? startMonthIdx : startMonthIdx + 1;
@@ -90,14 +141,27 @@ export function getDueDateForMonth(customer, month) {
     firstMonthIdx = 0;
   }
 
-  const offset =
-    targetYear * 12 + (targetMonth - 1) - (firstYear * 12 + firstMonthIdx);
+  const schedule = [];
+  for (let i = 0; i < customer.durationMonths; i += 1) {
+    const dueDate = new Date(Date.UTC(firstYear, firstMonthIdx + i, dueDay));
+    const y = dueDate.getUTCFullYear();
+    const m = String(dueDate.getUTCMonth() + 1).padStart(2, '0');
+    schedule.push({
+      month: `${y}-${m}`,
+      dueDate
+    });
+  }
+  return schedule;
+}
 
-  if (offset < 0 || offset >= customer.durationMonths) {
+export function getDueDateForMonth(customer, month) {
+  const match = MONTH_RE.exec(String(month || '').trim());
+  if (!match) {
     return null;
   }
-
-  return new Date(Date.UTC(targetYear, targetMonth - 1, dueDay));
+  const target = `${match[1]}-${match[2]}`;
+  const entry = getScheduledMonths(customer).find((item) => item.month === target);
+  return entry ? entry.dueDate : null;
 }
 
 export function getMaxStartDate() {

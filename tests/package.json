@@ -1,0 +1,20 @@
+{
+  "name": "autopay-recovery-tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "npm run test:backend:unit && npm run test:frontend && npm run test:backend:integration",
+    "test:backend": "npm run test:backend:unit && npm run test:backend:integration",
+    "test:backend:unit": "vitest run --config vitest.unit.config.mjs backend/unit",
+    "test:backend:integration": "vitest run --config vitest.integration.config.mjs backend/integration",
+    "test:frontend": "vitest run --config vitest.unit.config.mjs frontend"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0",
+    "vitest": "^3.0.8"
+  },
+  "dependencies": {
+    "autopay-recovery": "file:.."
+  }
+}

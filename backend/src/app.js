@@ -5,9 +5,15 @@ import cookieParser from 'cookie-parser';
 import morgan from 'morgan';
 import { env } from './config/env.js';
 import { clientIpMiddleware } from './middleware/clientIp.js';
-import { securityHeaders, adminNoIndexMiddleware } from './middleware/security.js';
+import {
+  securityHeaders,
+  permissionsPolicyMiddleware,
+  adminNoIndexMiddleware
+} from './middleware/security.js';
+import { noStore } from './middleware/noStore.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import apiRoutes from './routes/index.js';
+import webhookRoutes from './routes/webhook.js';
 
 morgan.token('client-ip', (req) => req.clientIp || 'unknown');
 morgan.token('safe-url', (req) => (req.originalUrl || req.url || '').split('?')[0]);
@@ -34,14 +40,22 @@ export function createApp() {
   }
 
   app.use(securityHeaders);
+  app.use(permissionsPolicyMiddleware);
   app.use(adminNoIndexMiddleware);
   app.use(cookieParser());
-  app.use(express.json({ limit: '1mb' }));
+  app.use('/api', noStore);
+  app.use(
+    '/api/webhooks/razorpay',
+    express.raw({ type: 'application/json', limit: '1mb' }),
+    webhookRoutes
+  );
+  app.use(express.json({ limit: '100kb' }));
 
   app.use('/api', apiRoutes);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({
+      success: false,
       error: {
         message: 'API endpoint not found',
         code: 'NOT_FOUND'
@@ -54,13 +68,28 @@ export function createApp() {
     const indexHtmlPath = path.join(frontendDistPath, 'index.html');
 
     if (fs.existsSync(indexHtmlPath)) {
-      app.use(express.static(frontendDistPath));
+      app.use(
+        express.static(frontendDistPath, {
+          index: false,
+          setHeaders(res, filePath) {
+            const rel = path.relative(frontendDistPath, filePath).replace(/\\/g, '/');
+            if (rel === 'index.html') {
+              res.setHeader('Cache-Control', 'no-cache');
+            } else if (rel.startsWith('assets/')) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else {
+              res.setHeader('Cache-Control', 'public, max-age=86400');
+            }
+          }
+        })
+      );
 
       app.get('*', (req, res, next) => {
         if (req.path.startsWith('/api')) {
           next();
           return;
         }
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexHtmlPath);
       });
     }
