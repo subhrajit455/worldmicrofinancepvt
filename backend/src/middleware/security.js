@@ -22,6 +22,9 @@ export const securityHeaders = helmet({
     }
   },
   referrerPolicy: { policy: 'no-referrer' },
+  ...(env.CORS_ORIGINS.length > 0
+    ? { crossOriginResourcePolicy: { policy: 'cross-origin' } }
+    : {}),
   strictTransportSecurity:
     env.NODE_ENV === 'production'
       ? { maxAge: 31536000, includeSubDomains: true }

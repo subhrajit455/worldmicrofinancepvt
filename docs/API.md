@@ -471,6 +471,7 @@ A SuperAdmin cannot deactivate or demote themselves, and the last active SuperAd
 | `COMPANY_GSTIN` | Company GSTIN printed on receipts |
 | `SUPPORT_EMAIL` | Support contact shown to customers |
 | `APP_BASE_URL` | Public URL, for example `https://xyz.in` |
+| `CORS_ORIGINS` | Optional comma-separated list of allowed frontend origins (for example `https://pay.xyz.in,https://admin.xyz.in`) |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | First SuperAdmin, used by the seed script only |
 | `RATE_LIMIT_*` | Optional overrides for section 3 |
 

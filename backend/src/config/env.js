@@ -1,6 +1,7 @@
 import path from 'node:path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
+import { parseCorsOrigins } from '../middleware/cors.js';
 import { passwordSchema } from '../validators/passwordPolicy.js';
 
 dotenv.config({ path: path.resolve(import.meta.dirname, '../../.env') });
@@ -67,7 +68,22 @@ const envSchema = z.object({
   MAIL_FROM: z.string().trim().email().optional(),
   COMPANY_ADDRESS: z.string().trim().optional(),
   COMPANY_GSTIN: z.string().trim().optional(),
-  SUPPORT_EMAIL: z.string().trim().email().optional()
+  SUPPORT_EMAIL: z.string().trim().email().optional(),
+  CORS_ORIGINS: z
+    .string()
+    .optional()
+    .default('')
+    .transform((value, ctx) => {
+      try {
+        return parseCorsOrigins(value);
+      } catch (err) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: err.message
+        });
+        return z.NEVER;
+      }
+    })
 });
 
 const parsed = envSchema.safeParse(process.env);

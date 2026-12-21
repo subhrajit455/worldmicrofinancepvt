@@ -10,6 +10,7 @@ import {
   permissionsPolicyMiddleware,
   adminNoIndexMiddleware
 } from './middleware/security.js';
+import { createCorsMiddleware } from './middleware/cors.js';
 import { noStore } from './middleware/noStore.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import apiRoutes from './routes/index.js';
@@ -42,6 +43,7 @@ export function createApp() {
   app.use(securityHeaders);
   app.use(permissionsPolicyMiddleware);
   app.use(adminNoIndexMiddleware);
+  app.use(createCorsMiddleware(env.CORS_ORIGINS));
   app.use(cookieParser());
   app.use('/api', noStore);
   app.use(
