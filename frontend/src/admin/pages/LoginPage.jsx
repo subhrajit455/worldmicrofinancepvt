@@ -22,6 +22,7 @@ export default function LoginPage() {
   const redirectTo = location.state?.from || '/admin';
 
   function completeLogin(data) {
+    toast.clear();
     setSession({
       user: data.user,
       mustChangePassword: data.mustChangePassword

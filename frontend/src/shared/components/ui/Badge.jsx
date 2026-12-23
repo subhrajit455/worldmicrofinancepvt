@@ -21,7 +21,7 @@ const STATUS_STYLES = {
   }
 };
 
-export function Badge({ status = 'pending', className = '' }) {
+export function Badge({ status = 'pending', label, className = '' }) {
   const key = String(status).toLowerCase();
   const config = STATUS_STYLES[key] || STATUS_STYLES.pending;
 
@@ -29,7 +29,7 @@ export function Badge({ status = 'pending', className = '' }) {
     <span
       className={`inline-flex items-center rounded-base px-2 py-0.5 text-[12px] font-medium leading-tight ${config.classes} ${className}`}
     >
-      {config.label}
+      {label || config.label}
     </span>
   );
 }

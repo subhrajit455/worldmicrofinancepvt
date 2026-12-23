@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, RotateCcw, Search } from 'lucide-react';
+import { ArrowLeftRight, Plus, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -23,6 +23,7 @@ import { useAwaitingCountStore } from '../store/awaitingCountStore.js';
 const PAGE_SIZE = 25;
 
 const MONTH_OPTIONS = [
+  { value: '', label: 'All months' },
   { value: '01', label: 'January' },
   { value: '02', label: 'February' },
   { value: '03', label: 'March' },
@@ -50,7 +51,7 @@ export default function MonthlyTrackingPage() {
   const initialYm = useMemo(() => currentIstYearMonth(), []);
   const yearOptions = useMemo(() => {
     const currentYear = Number.parseInt(initialYm.year, 10);
-    const list = [];
+    const list = [{ value: '', label: 'All years' }];
     for (let y = currentYear - 2; y <= currentYear + 1; y += 1) {
       list.push({ value: String(y), label: String(y) });
     }
@@ -59,7 +60,23 @@ export default function MonthlyTrackingPage() {
 
   const [selectedYear, setSelectedYear] = useState(initialYm.year);
   const [selectedMonthNum, setSelectedMonthNum] = useState(initialYm.month);
-  const selectedMonth = `${selectedYear}-${selectedMonthNum}`;
+  const selectedMonth =
+    selectedYear && selectedMonthNum ? `${selectedYear}-${selectedMonthNum}` : '';
+  const periodLabel = useMemo(() => {
+    if (selectedMonth) {
+      return formatMonth(selectedMonth);
+    }
+    if (selectedYear) {
+      return `All months (${selectedYear})`;
+    }
+    if (selectedMonthNum) {
+      const mLabel =
+        MONTH_OPTIONS.find((opt) => opt.value === selectedMonthNum)?.label ||
+        selectedMonthNum;
+      return `${mLabel} (All years)`;
+    }
+    return 'All months (All years)';
+  }, [selectedMonth, selectedYear, selectedMonthNum]);
 
   const [statusFilter, setStatusFilter] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -94,7 +111,7 @@ export default function MonthlyTrackingPage() {
 
   useEffect(() => {
     setSelectedIds([]);
-  }, [selectedMonth, statusFilter, page]);
+  }, [selectedYear, selectedMonthNum, statusFilter, page]);
 
   const loadEmis = useCallback(async () => {
     if (abortRef.current) {
@@ -106,7 +123,17 @@ export default function MonthlyTrackingPage() {
     setLoading(true);
     setErrorMsg('');
     try {
-      const params = { month: selectedMonth, page, limit: PAGE_SIZE };
+      const params = { page, limit: PAGE_SIZE };
+      if (selectedMonth) {
+        params.month = selectedMonth;
+      } else {
+        if (selectedYear) {
+          params.year = selectedYear;
+        }
+        if (selectedMonthNum) {
+          params.monthNum = selectedMonthNum;
+        }
+      }
       if (statusFilter) {
         params.status = statusFilter;
       }
@@ -136,7 +163,7 @@ export default function MonthlyTrackingPage() {
         setLoading(false);
       }
     }
-  }, [selectedMonth, statusFilter, debouncedQ, page, toast]);
+  }, [selectedMonth, selectedYear, selectedMonthNum, statusFilter, debouncedQ, page, toast]);
 
   useEffect(() => {
     loadEmis();
@@ -146,6 +173,9 @@ export default function MonthlyTrackingPage() {
   }, [loadEmis]);
 
   async function handleGenerateRows() {
+    if (!selectedMonth) {
+      return;
+    }
     setGenerating(true);
     try {
       const res = await emiService.generateEmis(selectedMonth);
@@ -162,6 +192,8 @@ export default function MonthlyTrackingPage() {
   }
 
   function handleResetFilters() {
+    setSelectedYear(initialYm.year);
+    setSelectedMonthNum(initialYm.month);
     setStatusFilter('');
     setSearchInput('');
     setDebouncedQ('');
@@ -212,7 +244,11 @@ export default function MonthlyTrackingPage() {
 
   const totalCountForMonth = counts.failed + counts.pending + counts.paid;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const hasActiveFilters = Boolean(statusFilter || searchInput.trim());
+  const isDefaultPeriod =
+    selectedYear === initialYm.year && selectedMonthNum === initialYm.month;
+  const hasActiveFilters = Boolean(
+    statusFilter || searchInput.trim() || !isDefaultPeriod
+  );
 
   const summaryTiles = [
     {
@@ -285,7 +321,7 @@ export default function MonthlyTrackingPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <div className="flex flex-wrap items-baseline gap-2">
             <h2 className="text-[16px] font-semibold text-ink">
-              {formatMonth(selectedMonth)}
+              {periodLabel}
             </h2>
             <span className="text-[12px] text-text-muted">
               {total} {total === 1 ? 'record' : 'records'} shown
@@ -298,7 +334,7 @@ export default function MonthlyTrackingPage() {
           )}
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[148px_104px_148px_minmax(0,1fr)_auto] lg:items-end">
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[156px_124px_148px_minmax(0,1fr)_auto] lg:items-end">
           <Select
             label="Month"
             size="admin"
@@ -349,7 +385,17 @@ export default function MonthlyTrackingPage() {
                 <span>Reset</span>
               </Button>
             )}
-            <Button size="admin" loading={generating} onClick={handleGenerateRows}>
+            <Button
+              size="admin"
+              loading={generating}
+              disabled={!selectedMonth}
+              title={
+                selectedMonth
+                  ? `Create EMI rows for ${formatMonth(selectedMonth)}`
+                  : 'Select a specific Month and Year to create EMI rows'
+              }
+              onClick={handleGenerateRows}
+            >
               <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
               <span>Create EMI rows</span>
             </Button>
@@ -370,13 +416,17 @@ export default function MonthlyTrackingPage() {
       {!loading && !errorMsg && items.length === 0 && (
         <EmptyState
           message={
-            hasActiveFilters
+            hasActiveFilters || !selectedMonth
               ? 'No EMIs match the current filters.'
               : `No EMI rows exist for ${formatMonth(selectedMonth)}.`
           }
-          actionLabel={hasActiveFilters ? 'Reset filters' : 'Create EMI rows'}
+          actionLabel={
+            hasActiveFilters || !selectedMonth
+              ? 'Reset filters'
+              : 'Create EMI rows'
+          }
           onAction={() => {
-            if (hasActiveFilters) {
+            if (hasActiveFilters || !selectedMonth) {
               handleResetFilters();
             } else {
               handleGenerateRows();
@@ -453,6 +503,7 @@ export default function MonthlyTrackingPage() {
                   </th>
                   <th className="px-3 py-2.5 whitespace-nowrap">Customer</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">Loan number</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Month</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">Due date</th>
                   <th className="px-3 py-2.5 text-right whitespace-nowrap">EMI</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
@@ -519,6 +570,9 @@ export default function MonthlyTrackingPage() {
                       <td className="px-3 py-2.5 align-middle font-mono text-[13px] text-ink">
                         {item.loanNumber}
                       </td>
+                      <td className="px-3 py-2.5 align-middle whitespace-nowrap text-ink">
+                        {formatMonth(item.month)}
+                      </td>
                       <td className="px-3 py-2.5 align-middle whitespace-nowrap text-text-muted">
                         {formatDate(item.dueDate)}
                       </td>
@@ -548,25 +602,29 @@ export default function MonthlyTrackingPage() {
                         )}
                       </td>
                       <td
-                        className="px-3 py-2.5 text-center align-middle"
+                        className="px-3 py-2 text-center align-middle"
                         onClick={(event) => event.stopPropagation()}
                       >
-                        <div className="inline-flex items-center justify-center gap-2">
-                          <Button
-                            variant="secondary"
-                            size="admin"
+                        <div className="mx-auto inline-grid w-[260px] grid-cols-2 items-center gap-2">
+                          <button
+                            type="button"
                             onClick={() => setStatusTarget(item)}
+                            className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-base border border-border-strong bg-surface px-2.5 text-[12px] font-medium text-ink transition-colors duration-150 hover:border-primary hover:bg-primary-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                           >
-                            Change status
-                          </Button>
-                          {item.status !== 'paid' && (
-                            <Button
-                              variant="secondary"
-                              size="admin"
+                            <ArrowLeftRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                            <span>Change status</span>
+                          </button>
+                          {item.status !== 'paid' ? (
+                            <button
+                              type="button"
                               onClick={() => setAdjustTarget(item)}
+                              className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-base border border-border bg-bg px-2.5 text-[12px] font-medium text-ink transition-colors duration-150 hover:border-primary hover:bg-primary-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                             >
-                              Adjust charge
-                            </Button>
+                              <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
+                              <span>Adjust charge</span>
+                            </button>
+                          ) : (
+                            <span aria-hidden="true" />
                           )}
                         </div>
                       </td>
@@ -634,6 +692,10 @@ export default function MonthlyTrackingPage() {
                         <dd className="font-mono text-ink">{item.phone}</dd>
                       </div>
                     )}
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-text-muted">Month</dt>
+                      <dd className="text-ink">{formatMonth(item.month)}</dd>
+                    </div>
                     <div className="flex justify-between gap-2">
                       <dt className="text-text-muted">Due date</dt>
                       <dd className="text-ink">{formatDate(item.dueDate)}</dd>

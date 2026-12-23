@@ -24,8 +24,8 @@ These rules apply to every task. Paste them into Antigravity's workspace rules a
 - The client never sends a payable amount. The server calculates it.
 - All secrets come from environment variables, validated at startup with Zod. Nothing secret in frontend code.
 - Validate every request body, query and param with a Zod schema in `validators/`.
-- Never log OTPs, full phone numbers, passwords, tokens or payment secrets. Exception: the mock SMS provider may print the OTP in development only; it refuses to start when `NODE_ENV` is `production`.
-- Loan lookup returns the same generic response for every outcome.
+- Never log OTPs, full phone numbers, passwords, tokens or payment secrets. Exception: the mock WhatsApp provider may print the OTP in development only; it refuses to start when `NODE_ENV` is `production`.
+- Loan lookup verifies that the loan exists, is active, and has at least one failed EMI before sending an OTP; no personal customer details are revealed before OTP verification.
 - Every admin change to customers, EMIs, charges, staff or settings writes to the activity log.
 - No unused code, no placeholder or TODO comments, no `console.log` for debugging. `console.info` and `console.error` are allowed only for startup, shutdown and the error handler. Request logging uses `morgan`. No commented-out code, no dummy data outside seed scripts.
 - Reports and receipts are generated on demand from the database. No generated file is stored on disk.
@@ -40,7 +40,7 @@ These rules apply to every task. Paste them into Antigravity's workspace rules a
 - Structure: `tests/backend`, `tests/frontend`, `tests/e2e`.
 - Tests are written only when requested as their own task.
 - Priority areas: charge calculator, OTP rules, webhook idempotency and signature, role access, bulk upload validation.
-- Tests use mocks for Razorpay and SMS, never live keys.
+- Tests use mocks for Razorpay and WhatsApp/messaging, never live keys.
 
 ## UI
 

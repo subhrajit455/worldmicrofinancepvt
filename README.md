@@ -92,21 +92,16 @@ RAZORPAY_WEBHOOK_SECRET=whsec_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
   ```
   Arguments: `--order` (required), `--event` (`payment.captured`|`payment.failed`|`order.paid`, default `payment.captured`), `--amount` (paise, default: read the Payment's total from MongoDB), `--event-id` (default random), `--payment-id` (default random `pay_` id), `--bad-signature`.
 
-## Messaging
+## Messaging (Fast2SMS WhatsApp)
 
-For now only the `otp` template exists. The SMS body is:
+Customer OTP verification uses the **Fast2SMS WhatsApp Business API** (`backend/src/services/messaging/providers/fast2smsWhatsappProvider.js`).
 
-`{otp} is your OTP to pay your overdue EMI with {appName}. Valid for {minutes} minutes. Do not share it with anyone.`
+In local development and automated tests, set `WHATSAPP_PROVIDER=mock` to print masked OTPs to the backend console instead of calling Fast2SMS. The `mock` provider refuses to start when `NODE_ENV=production`.
 
-The WhatsApp entry uses template name `otp_verification` with ordered variables `["otp"]`; its text is a placeholder.
-
-Before going live, replace the placeholder wording with:
-1. **DLT entity registration** — register the company entity on the DLT portal.
-2. **Header / sender ID registration** — register the approved sender ID (header).
-3. **Template registration** — register the OTP SMS template on DLT and get the approved template ID.
-4. **WhatsApp template approval** — submit the WhatsApp message template to Meta for approval and use the approved template name.
-
-Then build the APITXT adapter in `backend/src/services/messaging/providers/` and select it with `SMS_PROVIDER`. The mock provider refuses to start in production.
+Before going live with `WHATSAPP_PROVIDER=fast2sms`:
+1. Complete the Fast2SMS WhatsApp Business onboarding and obtain your **API Key** and approved OTP template **Message ID** from the Fast2SMS WhatsApp Manager.
+2. Ensure your approved OTP template accepts the 6-digit OTP as its single `{{1}}` variable.
+3. Set `WHATSAPP_PROVIDER=fast2sms`, `FAST2SMS_API_KEY`, and `FAST2SMS_WHATSAPP_OTP_MESSAGE_ID` in `backend/.env` (and optionally `FAST2SMS_WHATSAPP_PHONE_NUMBER_ID` if needed for multi-number accounts).
 
 ## Receipt Email (SMTP)
 

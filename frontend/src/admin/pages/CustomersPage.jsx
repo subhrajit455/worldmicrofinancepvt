@@ -6,31 +6,24 @@ import {
   Card,
   EmptyState,
   Input,
+  Modal,
   Select,
   Spinner,
   useToast
 } from '../../shared/components/ui/index.js';
 import { formatPaise } from '../../shared/utils/money.js';
+import { CopyLoanNumber } from '../components/customers/CopyLoanNumber.jsx';
+import { CustomerStatusBadge } from '../components/customers/CustomerStatusBadge.jsx';
 import { getApiErrorMessage } from '../services/authService.js';
 import * as customerService from '../services/customerService.js';
+import { useAwaitingCountStore } from '../store/awaitingCountStore.js';
 
 const PAGE_SIZE = 25;
-
-function StatusPill({ isActive }) {
-  return (
-    <span
-      className={`inline-flex items-center rounded-base px-2 py-0.5 text-[12px] font-medium ${
-        isActive ? 'bg-paid-bg text-paid' : 'bg-failed-bg text-failed'
-      }`}
-    >
-      {isActive ? 'Active' : 'Inactive'}
-    </span>
-  );
-}
 
 export default function CustomersPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const refreshAwaitingCount = useAwaitingCountStore((s) => s.refreshCount);
 
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
@@ -40,6 +33,9 @@ export default function CustomersPage() {
   const [isActiveFilter, setIsActiveFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const abortRef = useRef(null);
 
   useEffect(() => {
@@ -65,7 +61,7 @@ export default function CustomersPage() {
         params.q = debouncedQ;
       }
       if (isActiveFilter !== '') {
-        params.isActive = isActiveFilter;
+        params.loanStatus = isActiveFilter;
       }
       const data = await customerService.listCustomers(params, {
         signal: controller.signal
@@ -99,6 +95,38 @@ export default function CustomersPage() {
     };
   }, [loadCustomers]);
 
+  function openDeleteModal(customer) {
+    setDeleteError('');
+    setDeleteTarget(customer);
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) {
+      return;
+    }
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await customerService.deleteCustomer(deleteTarget.id);
+      toast.success(
+        `Deleted ${deleteTarget.name} (${deleteTarget.loanNumber}).`
+      );
+      setDeleteTarget(null);
+      if (items.length === 1 && page > 1) {
+        setPage((p) => p - 1);
+      } else {
+        loadCustomers();
+      }
+      refreshAwaitingCount();
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Unable to delete customer.');
+      setDeleteError(msg);
+      toast.error(msg);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
@@ -125,8 +153,9 @@ export default function CustomersPage() {
                 }}
                 options={[
                   { value: '', label: 'All' },
-                  { value: 'true', label: 'Active' },
-                  { value: 'false', label: 'Inactive' }
+                  { value: 'active', label: 'Active' },
+                  { value: 'closed', label: 'Closed' },
+                  { value: 'inactive', label: 'Inactive' }
                 ]}
               />
             </div>
@@ -192,6 +221,7 @@ export default function CustomersPage() {
                   <th className="px-4 py-2.5">Loan number</th>
                   <th className="px-4 py-2.5">Phone</th>
                   <th className="px-4 py-2.5 text-right">EMI</th>
+                  <th className="px-4 py-2.5 text-right">Failed / Due</th>
                   <th className="px-4 py-2.5">Due day</th>
                   <th className="px-4 py-2.5">Status</th>
                   <th className="px-4 py-2.5 text-right">Actions</th>
@@ -199,17 +229,22 @@ export default function CustomersPage() {
               </thead>
               <tbody className="divide-y divide-border">
                 {items.map((customer) => (
-                  <tr key={customer.id} className="h-10 hover:bg-bg">
+                  <tr
+                    key={customer.id}
+                    onClick={() => navigate(`/admin/customers/${customer.id}`)}
+                    className="h-10 cursor-pointer transition-colors duration-150 hover:bg-bg"
+                  >
                     <td className="px-4 py-2 font-medium text-ink">
                       <Link
                         to={`/admin/customers/${customer.id}`}
                         className="hover:text-primary hover:underline"
+                        onClick={(e) => e.stopPropagation()}
                       >
                         {customer.name}
                       </Link>
                     </td>
                     <td className="px-4 py-2 font-mono text-[13px] text-ink">
-                      {customer.loanNumber}
+                      <CopyLoanNumber loanNumber={customer.loanNumber} />
                     </td>
                     <td className="px-4 py-2 font-mono text-[13px] text-text-muted">
                       {customer.phone}
@@ -217,11 +252,31 @@ export default function CustomersPage() {
                     <td className="px-4 py-2 text-right font-mono tabular-nums text-ink">
                       {formatPaise(customer.emiAmount)}
                     </td>
+                    <td className="px-4 py-2 text-right">
+                      {customer.failedCount > 0 ? (
+                        <div className="flex flex-col items-end">
+                          <span className="font-mono text-[13px] font-semibold tabular-nums text-failed">
+                            {formatPaise(customer.dueAmount)}
+                          </span>
+                          <span className="text-[11px] text-text-muted">
+                            {customer.failedCount} failed
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-text-muted">-</span>
+                      )}
+                    </td>
                     <td className="px-4 py-2 text-text-muted">Day {customer.emiDueDay}</td>
                     <td className="px-4 py-2">
-                      <StatusPill isActive={customer.isActive} />
+                      <CustomerStatusBadge
+                        status={customer.loanStatus}
+                        isActive={customer.isActive}
+                      />
                     </td>
-                    <td className="px-4 py-2 text-right">
+                    <td
+                      className="px-4 py-2 text-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <div className="inline-flex items-center gap-2">
                         <Button
                           variant="secondary"
@@ -237,6 +292,13 @@ export default function CustomersPage() {
                         >
                           Edit
                         </Button>
+                        <Button
+                          variant="danger"
+                          size="admin"
+                          onClick={() => openDeleteModal(customer)}
+                        >
+                          Delete
+                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -247,20 +309,30 @@ export default function CustomersPage() {
 
           <div className="flex flex-col gap-3 md:hidden">
             {items.map((customer) => (
-              <Card key={customer.id}>
+              <div
+                key={customer.id}
+                onClick={() => navigate(`/admin/customers/${customer.id}`)}
+                className="cursor-pointer rounded-base border border-border bg-surface p-4 transition-colors duration-150 hover:border-border-strong hover:bg-bg"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <Link
                     to={`/admin/customers/${customer.id}`}
                     className="min-w-0 truncate text-[14px] font-semibold text-ink hover:text-primary"
+                    onClick={(e) => e.stopPropagation()}
                   >
                     {customer.name}
                   </Link>
-                  <StatusPill isActive={customer.isActive} />
+                  <CustomerStatusBadge
+                    status={customer.loanStatus}
+                    isActive={customer.isActive}
+                  />
                 </div>
                 <dl className="mt-3 flex flex-col gap-1.5 text-[13px]">
                   <div className="flex justify-between gap-2">
                     <dt className="text-text-muted">Loan number</dt>
-                    <dd className="font-mono text-ink">{customer.loanNumber}</dd>
+                    <dd>
+                      <CopyLoanNumber loanNumber={customer.loanNumber} />
+                    </dd>
                   </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-text-muted">Phone</dt>
@@ -273,11 +345,26 @@ export default function CustomersPage() {
                     </dd>
                   </div>
                   <div className="flex justify-between gap-2">
+                    <dt className="text-text-muted">Failed / Due</dt>
+                    <dd className="text-right font-mono tabular-nums">
+                      {customer.failedCount > 0 ? (
+                        <span className="font-semibold text-failed">
+                          {formatPaise(customer.dueAmount)} ({customer.failedCount} failed)
+                        </span>
+                      ) : (
+                        <span className="text-text-muted">-</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
                     <dt className="text-text-muted">Due day</dt>
                     <dd className="text-ink">Day {customer.emiDueDay}</dd>
                   </div>
                 </dl>
-                <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">
+                <div
+                  className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <Button
                     variant="secondary"
                     size="admin"
@@ -292,8 +379,15 @@ export default function CustomersPage() {
                   >
                     Edit
                   </Button>
+                  <Button
+                    variant="danger"
+                    size="admin"
+                    onClick={() => openDeleteModal(customer)}
+                  >
+                    Delete
+                  </Button>
                 </div>
-              </Card>
+              </div>
             ))}
           </div>
 
@@ -322,6 +416,65 @@ export default function CustomersPage() {
           </div>
         </>
       )}
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!deleting) {
+            setDeleteTarget(null);
+            setDeleteError('');
+          }
+        }}
+        title="Delete customer"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="admin"
+              disabled={deleting}
+              onClick={() => {
+                setDeleteTarget(null);
+                setDeleteError('');
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="admin"
+              loading={deleting}
+              onClick={handleConfirmDelete}
+            >
+              Delete customer
+            </Button>
+          </>
+        }
+      >
+        {deleteTarget && (
+          <div className="flex flex-col gap-2 text-[14px] text-ink">
+            <p>
+              Are you sure you want to delete{' '}
+              <strong>{deleteTarget.name}</strong> (
+              <span className="font-mono">{deleteTarget.loanNumber}</span>)?
+            </p>
+            <p className="text-[13px] text-text-muted">
+              This permanently removes the customer and any unpaid EMI records.
+              Customers with payment records cannot be deleted.
+            </p>
+            {deleteTarget.failedCount > 0 && (
+              <p className="text-[13px] text-failed">
+                This customer currently has {deleteTarget.failedCount} failed
+                EMI(s) totalling {formatPaise(deleteTarget.dueAmount)}.
+              </p>
+            )}
+            {deleteError && (
+              <p className="text-[13px] font-medium text-failed" role="alert">
+                {deleteError}
+              </p>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

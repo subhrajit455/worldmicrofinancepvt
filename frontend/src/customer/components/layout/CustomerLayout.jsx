@@ -1,6 +1,6 @@
-import { Lock } from 'lucide-react';
 import { useEffect } from 'react';
 import {
+  companyGstin,
   customerPageTitle,
   legalName,
   supportLine
@@ -19,12 +19,8 @@ export function CustomerLayout({ children }) {
       <header className="border-b border-border bg-surface">
         <div className="mx-auto flex h-14 max-w-[480px] items-center justify-between gap-2 px-4">
           <div className="min-w-0">
-            <BrandMark />
+            <BrandMark subtitle={companyGstin ? `GSTIN: ${companyGstin}` : undefined} />
           </div>
-          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-text-muted">
-            <Lock size={14} strokeWidth={1.5} aria-hidden="true" />
-            <span>Secured by Razorpay</span>
-          </span>
         </div>
         <div className="h-[3px] w-full bg-accent" aria-hidden="true" />
       </header>

@@ -1,34 +1,42 @@
 import { Button, Card } from '../../../shared/components/ui/index.js';
 import { formatDate, formatMonth } from '../../../shared/utils/dates.js';
 import { formatPaise } from '../../../shared/utils/money.js';
+import { CopyLoanNumber } from './CopyLoanNumber.jsx';
+import { CustomerStatusBadge } from './CustomerStatusBadge.jsx';
 
 export function CustomerFloatingSidebar({
   customer,
   breakdown,
   onEdit,
   onToggleActive,
-  onAdjustCharge
+  onAdjustCharge,
+  onViewBreakdown
 }) {
   return (
-    <aside className="flex flex-col gap-4 lg:sticky lg:top-4 lg:order-2 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+    <aside className="flex flex-col gap-4 lg:sticky lg:top-[4.5rem] lg:order-2 lg:max-h-[calc(100vh-5.5rem)] lg:overflow-y-auto">
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
           <div className="min-w-0">
             <h2 className="truncate text-[17px] font-semibold text-ink">
               {customer.name}
             </h2>
-            <p className="mt-0.5 font-mono text-[13px] text-text-muted">
-              {customer.loanNumber}
-            </p>
+            <div className="mt-0.5">
+              <CopyLoanNumber
+                loanNumber={customer.loanNumber}
+                className="text-[13px] text-text-muted"
+              />
+            </div>
           </div>
-          <span
-            className={`inline-flex shrink-0 items-center rounded-base px-2.5 py-1 text-[12px] font-medium ${
-              customer.isActive ? 'bg-paid-bg text-paid' : 'bg-failed-bg text-failed'
-            }`}
-          >
-            {customer.isActive ? 'Active' : 'Inactive'}
-          </span>
+          <CustomerStatusBadge
+            status={customer.loanStatus}
+            isActive={customer.isActive}
+          />
         </div>
+        {customer.loanStatus === 'closed' && (
+          <p className="mt-2 text-[12px] text-text-muted">
+            Loan period completed — all {customer.durationMonths} EMIs paid.
+          </p>
+        )}
 
         <dl className="mt-3 grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-2">
           <div>
@@ -90,20 +98,37 @@ export function CustomerFloatingSidebar({
             {breakdown.items.map((item) => (
               <div
                 key={item.emiId}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-base border border-border px-3 py-2"
+                onClick={() => onViewBreakdown && onViewBreakdown(item)}
+                className="flex cursor-pointer flex-col gap-2 rounded-base border border-border px-3 py-2.5 transition-colors duration-150 hover:border-border-strong hover:bg-bg"
               >
-                <div>
-                  <p className="text-[13px] font-medium text-ink">
-                    {formatMonth(item.month)}
-                  </p>
-                  <p className="text-[12px] text-text-muted">
-                    Due {formatDate(item.dueDate)} · {item.lateDays} late days
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[13px] font-medium tabular-nums text-ink">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-[13px] font-medium text-ink">
+                      {formatMonth(item.month)}
+                    </p>
+                    <p className="text-[12px] text-text-muted">
+                      Due {formatDate(item.dueDate)} · {item.lateDays} late days
+                    </p>
+                  </div>
+                  <span className="font-mono text-[14px] font-semibold tabular-nums text-failed">
                     {formatPaise(item.total)}
                   </span>
+                </div>
+                <p className="font-mono text-[11px] text-text-muted">
+                  EMI {formatPaise(item.emi)} + Charges {formatPaise(item.charges)} + GST{' '}
+                  {formatPaise(item.gst)}
+                </p>
+                <div
+                  className="flex flex-wrap items-center gap-2 pt-0.5"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <Button
+                    variant="secondary"
+                    size="admin"
+                    onClick={() => onViewBreakdown && onViewBreakdown(item)}
+                  >
+                    Details
+                  </Button>
                   <Button
                     variant="secondary"
                     size="admin"

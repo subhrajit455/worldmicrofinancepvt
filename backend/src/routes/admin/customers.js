@@ -123,4 +123,10 @@ router.put(
   asyncHandler(customerController.updateCustomer)
 );
 
+router.delete(
+  '/:id',
+  validate(customerIdValidator),
+  asyncHandler(customerController.deleteCustomer)
+);
+
 export default router;

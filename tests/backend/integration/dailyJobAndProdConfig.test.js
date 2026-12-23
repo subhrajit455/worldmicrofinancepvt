@@ -30,7 +30,10 @@ function runProdEnvCheck(extraEnv) {
     TWO_FACTOR_ENC_KEY: 'd'.repeat(64),
     SEED_ADMIN_EMAIL: 'owner@company-domain.in',
     SEED_ADMIN_PASSWORD: 'StrongProdPassword123',
-    SMS_PROVIDER: 'mock',
+    WHATSAPP_PROVIDER: 'fast2sms',
+    FAST2SMS_API_KEY: 'fast2sms_test_api_key_value',
+    FAST2SMS_WHATSAPP_PHONE_NUMBER_ID: '579519398574288',
+    FAST2SMS_WHATSAPP_OTP_MESSAGE_ID: '9',
     RAZORPAY_KEY_ID: 'rzp_live_1234567890abcd',
     RAZORPAY_KEY_SECRET: '1234567890abcdef12345678',
     RAZORPAY_WEBHOOK_SECRET: 'whsec_1234567890abcdefghij',
@@ -116,16 +119,27 @@ describe('daily EMI job and production config/security refusals', () => {
     expect(await MonthlyEmi.countDocuments({ loanNumber: 'JOBINACT01' })).toBe(0);
   });
 
-  it('refuses unsafe production environment variables (mock SMS, test Razorpay key, missing company/SMTP, short secrets)', () => {
-    const rMock = runProdEnvCheck({});
+  it('refuses unsafe production environment variables (mock WhatsApp, missing Fast2SMS vars, test Razorpay key, missing company/SMTP, short secrets)', () => {
+    const rValidProd = runProdEnvCheck({ FAST2SMS_WHATSAPP_PHONE_NUMBER_ID: '' });
+    expect(rValidProd.status).toBe(0);
+
+    const rMock = runProdEnvCheck({ WHATSAPP_PROVIDER: 'mock' });
     expect(rMock.status).not.toBe(0);
-    expect(rMock.stderr).toMatch(/SMS_PROVIDER=mock is not allowed in production/);
+    expect(rMock.stderr).toMatch(/WHATSAPP_PROVIDER=mock is not allowed in production/);
+
+    const rMissingFast2Sms = runProdEnvCheck({
+      WHATSAPP_PROVIDER: 'fast2sms',
+      FAST2SMS_API_KEY: '',
+      FAST2SMS_WHATSAPP_OTP_MESSAGE_ID: ''
+    });
+    expect(rMissingFast2Sms.status).not.toBe(0);
+    expect(rMissingFast2Sms.stderr).toMatch(/Missing required Fast2SMS WhatsApp variable\(s\)/);
 
     const rTestKey = runProdEnvCheck({ RAZORPAY_KEY_ID: 'rzp_test_1234567890' });
     expect(rTestKey.status).not.toBe(0);
     expect(rTestKey.stderr).toMatch(/Test Razorpay keys/);
 
-    const rCompany = runProdEnvCheck({ COMPANY_ADDRESS: undefined, COMPANY_GSTIN: undefined });
+    const rCompany = runProdEnvCheck({ COMPANY_ADDRESS: '', COMPANY_GSTIN: '' });
     expect(rCompany.status).not.toBe(0);
     expect(rCompany.stderr).toMatch(/COMPANY_ADDRESS is required in production/);
     expect(rCompany.stderr).toMatch(/COMPANY_GSTIN is required in production/);
@@ -179,6 +193,32 @@ describe('daily EMI job and production config/security refusals', () => {
         headers: { 'x-real-ip': '203.0.113.77', 'cf-connecting-ip': '198.51.100.99' }
       })
     ).toBe('203.0.113.77');
+
+    expect(
+      resolveClientIp(
+        {
+          socket: { remoteAddress: '10.20.1.5' },
+          headers: {
+            'x-forwarded-for': '198.51.100.1, 172.64.0.10',
+            'cf-connecting-ip': '203.0.113.45'
+          }
+        },
+        { trustCloudflare: true, trustPrivateProxy: true }
+      )
+    ).toBe('203.0.113.45');
+
+    expect(
+      resolveClientIp(
+        {
+          socket: { remoteAddress: '10.20.1.5' },
+          headers: {
+            'x-forwarded-for': '8.8.8.8, 198.51.100.22',
+            'cf-connecting-ip': '1.2.3.4'
+          }
+        },
+        { trustCloudflare: true, trustPrivateProxy: true }
+      )
+    ).toBe('198.51.100.22');
 
     const authCtrlSrc = fs.readFileSync(
       path.join(backendDir, 'src/controllers/admin/authController.js'),

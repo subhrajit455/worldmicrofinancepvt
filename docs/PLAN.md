@@ -30,7 +30,7 @@ One repository, one Express server, one port.
 - **Backend:** Node.js, Express, MongoDB with Mongoose.
 - **Validation:** Zod.
 - **Libraries:** `razorpay`, `jsonwebtoken`, `bcrypt`, `exceljs` (bulk upload and reports), `pdfkit` (receipts), `nodemailer`, `helmet`, `express-rate-limit`.
-- **SMS:** SMS and WhatsApp messages are delivered by APITXT (apitxt.com). Its adapter is built in a later task, once the provider docs and credentials are available. Until then a mock provider is the sandbox. The OTP is always generated and verified by this app; the provider only delivers the message.
+- **WhatsApp OTP:** OTP messages are delivered via the Fast2SMS WhatsApp Business API (`backend/src/services/messaging/providers/fast2smsWhatsappProvider.js`). A `mock` provider is available in development and test only. The OTP is always generated and verified by this app; Fast2SMS only delivers the WhatsApp template message.
 
 ## 4. Folder structure
 
@@ -115,11 +115,11 @@ Full field types and indexes go in `docs/DB.md`.
 5. **Stale orders.** If the customer returns after the amount has changed (for example the next day), the old order is discarded and a new one is created.
 6. **Source of truth.** Only a signature-verified Razorpay webhook marks an EMI as Paid. The browser success redirect only shows "confirming" and polls order status.
 7. **Webhook idempotency.** Razorpay may send an event more than once. Check the unique paymentId before changing anything.
-8. **Lookup privacy.** Loan lookup returns the same generic response whether the loan is missing, has no failed EMI, or is eligible (for example "If this loan is eligible, an OTP has been sent"). No personal details are shown before OTP verification.
+8. **Lookup verification.** Loan lookup verifies that the loan number exists, is active, and has at least one failed EMI before sending an OTP (returning an error if invalid/inactive or if no overdue EMI exists). No personal details are shown before OTP verification.
 9. **OTP.** Stored hashed. Expires in 5 minutes. Maximum 5 attempts. Resend cooldown 60 seconds and a resend cap. After verification a short-lived JWT session is issued, bound to that loan only.
 10. **Paid EMI lock.** An EMI paid through Razorpay cannot be edited by Staff. SuperAdmin may override with a reason, which is logged.
 11. **Roles.** SuperAdmin: everything, including charge settings, staff management and activity log. Staff: customers, monthly tracking, payments and reports.
-12. **Awaiting status update.** A pending EMI whose due date has arrived is awaiting a status update. Marking it Paid or Failed is the update.
+12. **Awaiting status update.** A pending EMI whose due date has passed (`dueDate < todayIst()`) is awaiting a status update. Marking it Paid or Failed is the update.
 13. **Automatic EMI rows.** Pending EMI rows for due scheduled months (due date on or before today IST) are created automatically when a customer is created, imported, reactivated, and by a daily job (with startup catch-up). Existing rows are never overwritten.
 
 ## 7. API outline

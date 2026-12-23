@@ -12,7 +12,17 @@ const monthSchema = z
 export const listEmisValidator = {
   query: z
     .object({
-      month: monthSchema,
+      month: monthSchema.optional(),
+      year: z
+        .string()
+        .trim()
+        .regex(/^\d{4}$/, 'Year must be in YYYY format')
+        .optional(),
+      monthNum: z
+        .string()
+        .trim()
+        .regex(/^(0[1-9]|1[0-2])$/, 'Month number must be 01 to 12')
+        .optional(),
       status: z.enum(['pending', 'failed', 'paid']).optional(),
       q: z.string().trim().max(100).optional(),
       page: z.coerce.number().int().min(1).default(1),
@@ -26,6 +36,7 @@ export const listAwaitingUpdateValidator = {
     .object({
       q: z.string().trim().max(100).optional(),
       month: monthSchema.optional(),
+      customerId: objectIdSchema.optional(),
       page: z.coerce.number().int().min(1).default(1),
       limit: z.coerce.number().int().min(1).max(100).default(25)
     })
@@ -62,13 +73,4 @@ export const bulkUpdateEmiStatusValidator = {
       expectedStatus: z.enum(['pending', 'failed']).optional()
     })
     .strict()
-    .superRefine((data, ctx) => {
-      if (data.status === 'paid' && (!data.reason || data.reason.trim().length < 5)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['reason'],
-          message: 'Reason (at least 5 characters) is required when marking EMIs as paid'
-        });
-      }
-    })
 };

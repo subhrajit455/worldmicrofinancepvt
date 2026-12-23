@@ -1,7 +1,8 @@
 import axios from 'axios';
+import { resolveApiBaseUrl } from './apiBaseUrl.js';
 
 export const httpClient = axios.create({
-  baseURL: '/api',
+  baseURL: resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL),
   withCredentials: true,
   timeout: 30000,
   headers: {

@@ -30,7 +30,7 @@ NODE_ENV=production npm start
 ## 2. Production Environment Variables
 
 Configure `backend/.env` before starting the server. In `NODE_ENV=production`, startup **refuses** if any required variable is missing or unsafe:
-- `SMS_PROVIDER` cannot be `mock`
+- `WHATSAPP_PROVIDER` cannot be `mock` (must be `fast2sms` with `FAST2SMS_API_KEY` and `FAST2SMS_WHATSAPP_OTP_MESSAGE_ID`; `FAST2SMS_WHATSAPP_PHONE_NUMBER_ID` optional)
 - `RAZORPAY_KEY_ID` must be a live key (`rzp_live_...`, never `rzp_test_...`)
 - `COMPANY_ADDRESS` and `COMPANY_GSTIN` must be set
 - All SMTP variables (`SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`) must be set
@@ -186,7 +186,7 @@ server {
 ## 8. Launch Checklist
 
 - [ ] MongoDB running as `rs0` on `127.0.0.1:27017`; nightly `mongodump` + off-server sync active.
-- [ ] `backend/.env` populated with live secrets, `APP_BASE_URL=https://<domain>`, live `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET`/`RAZORPAY_WEBHOOK_SECRET`, live `SMS_PROVIDER`, `COMPANY_ADDRESS`, `COMPANY_GSTIN`, `SUPPORT_EMAIL`, and production SMTP credentials.
+- [ ] `backend/.env` populated with live secrets, `APP_BASE_URL=https://<domain>`, live `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET`/`RAZORPAY_WEBHOOK_SECRET`, `WHATSAPP_PROVIDER=fast2sms` with Fast2SMS WhatsApp credentials, `COMPANY_ADDRESS`, `COMPANY_GSTIN`, `SUPPORT_EMAIL`, and production SMTP credentials.
 - [ ] `npm run build` completed cleanly; server running as a single process (`NODE_ENV=production`).
 - [ ] Initial SuperAdmin seeded (`npm run seed`), default password changed, 2FA enabled, and `ChargeSettings` configured.
 - [ ] Firewall restricted to Cloudflare IPv4/IPv6 ranges on `80`/`443`; port `5000` and `27017` closed externally.

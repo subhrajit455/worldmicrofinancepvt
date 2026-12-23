@@ -50,6 +50,11 @@ export async function updateCustomer(id, payload) {
   return res.data.data;
 }
 
+export async function deleteCustomer(id) {
+  const res = await httpClient.delete(`/admin/customers/${id}`);
+  return res.data.data;
+}
+
 function buildUploadRequestConfig(params) {
   return {
     params,

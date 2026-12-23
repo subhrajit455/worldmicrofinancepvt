@@ -29,7 +29,7 @@ function compareOtp(otp, hash) {
 async function findActiveCustomerWithFailedEmi(loanNumber) {
   const customer = await Customer.findOne({ loanNumber, isActive: true }).lean();
   if (!customer) {
-    return null;
+    throw new AppError(404, 'LOAN_NOT_FOUND', 'Invalid or incorrect loan number.');
   }
   const failedEmi = await MonthlyEmi.findOne({
     customerId: customer._id,
@@ -38,7 +38,11 @@ async function findActiveCustomerWithFailedEmi(loanNumber) {
     .select('_id')
     .lean();
   if (!failedEmi) {
-    return null;
+    throw new AppError(
+      400,
+      'NO_OVERDUE_EMI',
+      'No overdue EMI found for this loan number.'
+    );
   }
   return customer;
 }
@@ -107,7 +111,7 @@ export async function requestOtp(loanNumber) {
   }
 
   sendMessage({
-    channel: env.OTP_CHANNEL,
+    channel: 'whatsapp',
     to: customer.phone,
     templateKey: 'otp',
     variables: { otp, minutes: env.OTP_EXPIRY_MINUTES }

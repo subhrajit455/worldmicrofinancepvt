@@ -35,7 +35,7 @@ describe('OTP lookup, verification, rate limits, pay_session, and summary parity
     await disconnectTestDb();
   });
 
-  it('returns identical lookup responses across eligible, no-failed-EMI, inactive, and unknown loans, sending OTP only for eligible', async () => {
+  it('rejects unknown, inactive, and no-failed-EMI loans before sending OTP, and sends OTP only for eligible loans', async () => {
     const app = getTestApp();
     const eligible = await seedCustomer({ loanNumber: 'ELIG001', phone: '9876500001' });
     await seedEmi({ customer: eligible, month: '2026-12', status: 'failed' });
@@ -68,12 +68,14 @@ describe('OTP lookup, verification, rate limits, pay_session, and summary parity
       .send({ loanNumber: 'UNKNOWN9' });
 
     expect(res1.status).toBe(200);
-    expect(res2.status).toBe(200);
-    expect(res3.status).toBe(200);
-    expect(res4.status).toBe(200);
-    expect(res2.body).toEqual(res1.body);
-    expect(res3.body).toEqual(res1.body);
-    expect(res4.body).toEqual(res1.body);
+    expect(res2.status).toBe(400);
+    expect(res2.body.error.code).toBe('NO_OVERDUE_EMI');
+    expect(res3.status).toBe(404);
+    expect(res3.body.error.code).toBe('LOAN_NOT_FOUND');
+    expect(res3.body.error.message).toBe('Invalid or incorrect loan number.');
+    expect(res4.status).toBe(404);
+    expect(res4.body.error.code).toBe('LOAN_NOT_FOUND');
+    expect(res4.body.error.message).toBe('Invalid or incorrect loan number.');
 
     expect(sendMock).toHaveBeenCalledTimes(1);
     expect(sendMock).toHaveBeenCalledWith(
@@ -182,7 +184,7 @@ describe('OTP lookup, verification, rate limits, pay_session, and summary parity
     expect(reuse.status).toBe(400);
   });
 
-  it('enforces hourly resend cap (3/hr -> 429 Retry-After without revealing eligibility) and matches summary totals with admin breakdown', async () => {
+  it('enforces hourly resend cap (3/hr -> 429 Retry-After even on unknown loans) and matches summary totals with admin breakdown', async () => {
     const app = getTestApp();
     const sa = await seedAdmin({ email: 'sum-sa@example.test', role: 'superadmin' });
     await seedChargeSettings({ mode: 'per_day', amount: 5000, graceDays: 3, maxCap: 50000, gstPercent: 18 });
@@ -195,13 +197,13 @@ describe('OTP lookup, verification, rate limits, pay_session, and summary parity
       status: 'failed'
     });
 
-    // Rate limit 429 on 4th resend within an hour even for unknown loans (no eligibility leak)
+    // Rate limit 429 on 4th resend within an hour even for unknown loans
     for (let i = 0; i < 3; i += 1) {
-      const ok = await request(app)
+      const res = await request(app)
         .post('/api/pay/resend-otp')
         .set('X-Real-IP', '198.51.100.80')
         .send({ loanNumber: 'NONEXIST1' });
-      expect(ok.status).toBe(200);
+      expect(res.status).toBe(404);
     }
     const limited = await request(app)
       .post('/api/pay/resend-otp')

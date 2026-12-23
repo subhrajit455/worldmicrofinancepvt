@@ -16,6 +16,10 @@ const envSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+  TRUST_PROXY_PRIVATE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   EMI_JOB_ENABLED: z
     .enum(['true', 'false'])
     .default('true')
@@ -35,8 +39,10 @@ const envSchema = z.object({
       /^[0-9a-fA-F]{64}$/,
       'TWO_FACTOR_ENC_KEY must be exactly 64 hex characters (32 bytes)'
     ),
-  SMS_PROVIDER: z.enum(['mock']).default('mock'),
-  OTP_CHANNEL: z.enum(['sms', 'whatsapp']).default('sms'),
+  WHATSAPP_PROVIDER: z.enum(['mock', 'fast2sms']).default('mock'),
+  FAST2SMS_API_KEY: z.string().trim().optional(),
+  FAST2SMS_WHATSAPP_PHONE_NUMBER_ID: z.string().trim().optional(),
+  FAST2SMS_WHATSAPP_OTP_MESSAGE_ID: z.string().trim().optional(),
   OTP_EXPIRY_MINUTES: z.coerce.number().int().min(1).default(5),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).default(5),
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(60),
@@ -126,10 +132,24 @@ if (hasHost) {
   }
 }
 
+if (data.WHATSAPP_PROVIDER === 'fast2sms') {
+  const missingFast2Sms = [];
+  if (!data.FAST2SMS_API_KEY) missingFast2Sms.push('FAST2SMS_API_KEY');
+  if (!data.FAST2SMS_WHATSAPP_OTP_MESSAGE_ID) {
+    missingFast2Sms.push('FAST2SMS_WHATSAPP_OTP_MESSAGE_ID');
+  }
+  if (missingFast2Sms.length > 0) {
+    console.error(
+      `Invalid environment configuration:\n  - Missing required Fast2SMS WhatsApp variable(s): ${missingFast2Sms.join(', ')}`
+    );
+    process.exit(1);
+  }
+}
+
 if (data.NODE_ENV === 'production') {
   const prodErrors = [];
-  if (data.SMS_PROVIDER === 'mock') {
-    prodErrors.push('SMS_PROVIDER=mock is not allowed in production.');
+  if (data.WHATSAPP_PROVIDER === 'mock') {
+    prodErrors.push('WHATSAPP_PROVIDER=mock is not allowed in production.');
   }
   if (!data.RAZORPAY_KEY_ID.startsWith('rzp_live_')) {
     prodErrors.push('Test Razorpay keys (rzp_test_*) are not allowed in production.');

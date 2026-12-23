@@ -371,5 +371,23 @@ describe('payments, PDF receipts, review resolve, reports, and dashboard', () =>
       .set('Cookie', limitCookie);
     expect(eleventh.status).toBe(429);
     expect(eleventh.body.error.code).toBe('RATE_LIMITED');
+
+    // PDF exports for a 1-row period render on 1 page without an accidental blank first page
+    const pdfAdmin = await seedAdmin({ email: 'pdfcheck-sa@example.test', role: 'superadmin' });
+    const { cookieHeader: pdfCookie } = createAdminAgent(pdfAdmin);
+    for (const type of ['payments', 'paid_list', 'failed_list']) {
+      const monthParam = type === 'failed_list' ? '2026-12' : '2026-12';
+      const pdfRes = await request(app)
+        .get(`/api/admin/reports/export?type=${type}&format=pdf&month=${monthParam}`)
+        .set('Cookie', pdfCookie)
+        .buffer(true)
+        .parse(binaryParser);
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers['content-type']).toMatch(/application\/pdf/);
+      const pdfStr = pdfRes.body.toString('latin1');
+      expect(pdfStr.startsWith('%PDF-')).toBe(true);
+      const pageMatches = pdfStr.match(/\/Type\s*\/Page\b/g) || [];
+      expect(pageMatches).toHaveLength(1);
+    }
   });
 });

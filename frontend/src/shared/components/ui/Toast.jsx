@@ -1,7 +1,21 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 
 const ToastContext = createContext(null);
+
+const AUTO_DISMISS_MS = {
+  success: 4000,
+  info: 4000,
+  error: 5000
+};
 
 const VARIANT_CONFIG = {
   success: {
@@ -20,9 +34,23 @@ const VARIANT_CONFIG = {
 
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
+  const toastsRef = useRef([]);
   const nextIdRef = useRef(1);
-
   const timersRef = useRef(new Map());
+
+  useEffect(() => {
+    toastsRef.current = toasts;
+  }, [toasts]);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const dismiss = useCallback((id) => {
     const timer = timersRef.current.get(id);
@@ -30,27 +58,56 @@ export function ToastProvider({ children }) {
       clearTimeout(timer);
       timersRef.current.delete(id);
     }
-    setToasts((prev) => prev.filter((item) => item.id !== id));
+    toastsRef.current = toastsRef.current.filter((item) => item.id !== id);
+    setToasts(toastsRef.current);
   }, []);
+
+  const clear = useCallback(() => {
+    for (const timer of timersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    timersRef.current.clear();
+    toastsRef.current = [];
+    setToasts([]);
+  }, []);
+
+  const scheduleDismiss = useCallback(
+    (id, type) => {
+      const existing = timersRef.current.get(id);
+      if (existing) {
+        clearTimeout(existing);
+      }
+      const delay = AUTO_DISMISS_MS[type] || 4000;
+      const timer = setTimeout(() => {
+        dismiss(id);
+      }, delay);
+      timersRef.current.set(id, timer);
+    },
+    [dismiss]
+  );
 
   const push = useCallback(
     (type, message) => {
       if (!message) {
         return;
       }
+
+      const duplicate = toastsRef.current.find(
+        (item) => item.type === type && item.message === message
+      );
+      if (duplicate) {
+        scheduleDismiss(duplicate.id, type);
+        return;
+      }
+
       const id = nextIdRef.current;
       nextIdRef.current += 1;
-
-      setToasts((prev) => [...prev, { id, type, message }]);
-
-      if (type !== 'error') {
-        const timer = setTimeout(() => {
-          dismiss(id);
-        }, 4000);
-        timersRef.current.set(id, timer);
-      }
+      const next = [...toastsRef.current, { id, type, message }];
+      toastsRef.current = next;
+      setToasts(next);
+      scheduleDismiss(id, type);
     },
-    [dismiss]
+    [scheduleDismiss]
   );
 
   const api = useMemo(
@@ -58,9 +115,10 @@ export function ToastProvider({ children }) {
       success: (message) => push('success', message),
       error: (message) => push('error', message),
       info: (message) => push('info', message),
-      dismiss
+      dismiss,
+      clear
     }),
-    [push, dismiss]
+    [push, dismiss, clear]
   );
 
   return (

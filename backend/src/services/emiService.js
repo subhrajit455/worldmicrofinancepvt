@@ -66,8 +66,25 @@ export function formatEmiItem(emiDoc, customerInfo, { today, settings }) {
   return item;
 }
 
-export async function listEmis({ month, status, q, page, limit }) {
-  const baseFilter = { month };
+export async function listEmis({
+  month,
+  year,
+  monthNum,
+  status,
+  q,
+  page,
+  limit
+}) {
+  const baseFilter = {};
+  if (month) {
+    baseFilter.month = month;
+  } else if (year && monthNum) {
+    baseFilter.month = `${year}-${monthNum}`;
+  } else if (year) {
+    baseFilter.month = { $gte: `${year}-01`, $lte: `${year}-12` };
+  } else if (monthNum) {
+    baseFilter.month = new RegExp(`-${escapeRegex(monthNum)}$`);
+  }
 
   if (q && q.trim()) {
     const trimmed = q.trim();
@@ -135,17 +152,19 @@ export async function listEmis({ month, status, q, page, limit }) {
   };
 }
 
-export async function listAwaitingUpdate({ q, month, page, limit }) {
+export async function listAwaitingUpdate({ q, month, customerId, page, limit }) {
   const today = todayIst();
   const asOf = todayIstString();
-  const filter = {
+  const baseFilter = {
     status: 'pending',
-    dueDate: { $lte: today }
+    dueDate: { $lt: today }
   };
 
   if (month) {
-    filter.month = month;
+    baseFilter.month = month;
   }
+
+  let inactiveSet = null;
 
   if (q && q.trim()) {
     const trimmed = q.trim();
@@ -167,25 +186,79 @@ export async function listAwaitingUpdate({ q, month, page, limit }) {
       .limit(1000)
       .lean();
 
-    filter.customerId = { $in: matched.map((c) => c._id) };
+    baseFilter.customerId = { $in: matched.map((c) => c._id) };
   } else {
     const inactiveCustomers = await Customer.find({ isActive: false })
       .select('_id')
       .lean();
     if (inactiveCustomers.length > 0) {
-      filter.customerId = { $nin: inactiveCustomers.map((c) => c._id) };
+      inactiveSet = new Set(inactiveCustomers.map((c) => String(c._id)));
+      baseFilter.customerId = { $nin: inactiveCustomers.map((c) => c._id) };
+    }
+  }
+
+  const listFilter = { ...baseFilter };
+  if (customerId) {
+    const targetObjectId = new mongoose.Types.ObjectId(customerId);
+    if (baseFilter.customerId?.$in) {
+      const narrowed = baseFilter.customerId.$in.filter(
+        (cid) => String(cid) === String(targetObjectId)
+      );
+      listFilter.customerId = { $in: narrowed };
+    } else if (inactiveSet && inactiveSet.has(String(customerId))) {
+      listFilter.customerId = { $in: [] };
+    } else {
+      listFilter.customerId = targetObjectId;
     }
   }
 
   const skip = (page - 1) * limit;
-  const [rows, total] = await Promise.all([
-    MonthlyEmi.find(filter)
+  const [rows, total, customerSummaries] = await Promise.all([
+    MonthlyEmi.find(listFilter)
       .sort({ dueDate: 1, loanNumber: 1, _id: 1 })
       .skip(skip)
       .limit(limit)
       .populate('customerId', 'name phone isActive')
       .lean(),
-    MonthlyEmi.countDocuments(filter)
+    MonthlyEmi.countDocuments(listFilter),
+    MonthlyEmi.aggregate([
+      { $match: baseFilter },
+      { $sort: { dueDate: 1, month: 1 } },
+      {
+        $group: {
+          _id: '$customerId',
+          count: { $sum: 1 },
+          totalEmi: { $sum: '$amount' },
+          oldestMonth: { $first: '$month' },
+          newestMonth: { $last: '$month' },
+          oldestDueDate: { $first: '$dueDate' }
+        }
+      },
+      { $sort: { oldestDueDate: 1, _id: 1 } },
+      { $limit: 500 },
+      {
+        $lookup: {
+          from: 'customers',
+          localField: '_id',
+          foreignField: '_id',
+          as: 'customer'
+        }
+      },
+      { $unwind: { path: '$customer', preserveNullAndEmptyArrays: false } },
+      {
+        $project: {
+          _id: 0,
+          id: { $toString: '$_id' },
+          name: '$customer.name',
+          loanNumber: '$customer.loanNumber',
+          phone: '$customer.phone',
+          count: 1,
+          totalEmi: 1,
+          oldestMonth: 1,
+          newestMonth: 1
+        }
+      }
+    ])
   ]);
 
   const items = rows.map((row) => {
@@ -206,6 +279,7 @@ export async function listAwaitingUpdate({ q, month, page, limit }) {
   return {
     asOf,
     items,
+    customers: customerSummaries,
     page,
     limit,
     total
@@ -303,29 +377,6 @@ export async function updateEmiStatus({
         'EMIs paid via Razorpay can only be modified by a SuperAdmin'
       );
     }
-    if (trimmedReason.length < 5) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'A reason (at least 5 characters) is required to override a Razorpay-paid EMI'
-      );
-    }
-  }
-
-  if (status === 'paid' && trimmedReason.length < 5) {
-    throw new AppError(
-      400,
-      'VALIDATION_ERROR',
-      'A reason (at least 5 characters) is required when marking an EMI as paid'
-    );
-  }
-
-  if (existing.status === 'paid' && trimmedReason.length < 5) {
-    throw new AppError(
-      400,
-      'VALIDATION_ERROR',
-      'A reason (at least 5 characters) is required when changing an EMI away from paid'
-    );
   }
 
   const now = new Date();
@@ -396,14 +447,6 @@ export async function bulkUpdateEmiStatus({
 }) {
   const uniqueIds = Array.from(new Set(ids));
   const trimmedReason = reason ? reason.trim() : '';
-
-  if (status === 'paid' && trimmedReason.length < 5) {
-    throw new AppError(
-      400,
-      'VALIDATION_ERROR',
-      'A reason (at least 5 characters) is required when marking EMIs as paid'
-    );
-  }
 
   const foundRows = await MonthlyEmi.find({ _id: { $in: uniqueIds } })
     .select('_id status paidVia')
@@ -664,7 +707,7 @@ export async function generateCustomerEmis({
         pendingCreated,
         markEarlierPaidBefore: markEarlierPaid?.beforeMonth || null
       },
-      reason: markEarlierPaid?.reason,
+      reason: markEarlierPaid?.reason?.trim() || undefined,
       req
     });
   }
@@ -812,13 +855,6 @@ export async function bulkUpdateCustomerMonthsStatus({
   }
 
   const trimmedReason = reason ? reason.trim() : '';
-  if (status === 'paid' && trimmedReason.length < 5) {
-    throw new AppError(
-      400,
-      'VALIDATION_ERROR',
-      'A reason (at least 5 characters) is required when marking EMIs as paid'
-    );
-  }
 
   const uniqueMonths = Array.from(new Set(months));
   const nowIstMonth = currentIstMonth();
@@ -910,13 +946,6 @@ export async function bulkUpdateCustomerMonthsStatus({
           if (existing.paidVia === 'razorpay' && actor.role !== 'superadmin') {
             skipped.push({ month, reason: 'Paid via Razorpay' });
             continue;
-          }
-          if (trimmedReason.length < 5) {
-            throw new AppError(
-              400,
-              'VALIDATION_ERROR',
-              'A reason (at least 5 characters) is required when changing a paid EMI'
-            );
           }
         }
 

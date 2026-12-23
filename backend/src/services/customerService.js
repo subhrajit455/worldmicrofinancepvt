@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import { Customer } from '../models/Customer.js';
 import { MonthlyEmi } from '../models/MonthlyEmi.js';
+import { OtpSession } from '../models/OtpSession.js';
+import { Payment } from '../models/Payment.js';
 import { AppError } from '../utils/appError.js';
 import {
   formatUtcDate,
@@ -26,7 +28,91 @@ function serializeComparable(customer, field) {
   return value;
 }
 
-export async function listCustomers({ q, isActive, page, limit }) {
+function computeLoanStatus({
+  isActive,
+  durationMonths,
+  paidCount,
+  failedCount,
+  pendingCount
+}) {
+  if (!isActive) {
+    return 'inactive';
+  }
+  if (paidCount >= durationMonths && failedCount === 0 && pendingCount === 0) {
+    return 'closed';
+  }
+  return 'active';
+}
+
+async function attachCustomerSummaries(items) {
+  if (items.length === 0) {
+    return [];
+  }
+
+  const customerIds = items.map((c) => c._id);
+  const [emis, settings] = await Promise.all([
+    MonthlyEmi.find({ customerId: { $in: customerIds } })
+      .select('customerId status amount dueDate adjustment')
+      .lean(),
+    getSettings()
+  ]);
+
+  const today = todayIst();
+  const summaryByCustomerId = new Map();
+
+  for (const emiDoc of emis) {
+    const key = String(emiDoc.customerId);
+    const prev = summaryByCustomerId.get(key) || {
+      paidCount: 0,
+      failedCount: 0,
+      pendingCount: 0,
+      dueAmount: 0
+    };
+
+    if (emiDoc.status === 'paid') {
+      prev.paidCount += 1;
+    } else if (emiDoc.status === 'pending') {
+      prev.pendingCount += 1;
+    } else if (emiDoc.status === 'failed') {
+      prev.failedCount += 1;
+      const dueDateStr = formatUtcDate(emiDoc.dueDate);
+      const lateDays = computeLateDays(dueDateStr, today, settings.graceDays);
+      const breakdown = computeBreakdown({
+        emi: emiDoc.amount,
+        lateDays,
+        settings,
+        adjustment: emiDoc.adjustment || null
+      });
+      prev.dueAmount += breakdown.total;
+    }
+
+    summaryByCustomerId.set(key, prev);
+  }
+
+  return items.map((item) => {
+    const plain = item.toJSON();
+    const summary = summaryByCustomerId.get(plain.id) || {
+      paidCount: 0,
+      failedCount: 0,
+      pendingCount: 0,
+      dueAmount: 0
+    };
+    return {
+      ...plain,
+      failedCount: summary.failedCount,
+      dueAmount: summary.dueAmount,
+      loanStatus: computeLoanStatus({
+        isActive: plain.isActive,
+        durationMonths: plain.durationMonths,
+        paidCount: summary.paidCount,
+        failedCount: summary.failedCount,
+        pendingCount: summary.pendingCount
+      })
+    };
+  });
+}
+
+export async function listCustomers({ q, isActive, loanStatus, page, limit }) {
   const filter = {};
   if (q) {
     const trimmed = q.trim();
@@ -46,14 +132,135 @@ export async function listCustomers({ q, isActive, page, limit }) {
     filter.isActive = isActive;
   }
 
+  if (loanStatus === 'inactive') {
+    if (isActive === true) {
+      return { items: [], page, limit, total: 0 };
+    }
+    filter.isActive = false;
+  } else if (loanStatus === 'active' || loanStatus === 'closed') {
+    if (isActive === false) {
+      return { items: [], page, limit, total: 0 };
+    }
+    filter.isActive = true;
+  }
+
   const skip = (page - 1) * limit;
+
+  if (loanStatus === 'active' || loanStatus === 'closed') {
+    const [aggResult] = await Customer.aggregate([
+      { $match: filter },
+      {
+        $lookup: {
+          from: 'monthlyemis',
+          let: { cid: '$_id' },
+          pipeline: [
+            { $match: { $expr: { $eq: ['$customerId', '$$cid'] } } },
+            { $group: { _id: '$status', count: { $sum: 1 } } }
+          ],
+          as: '_emiCounts'
+        }
+      },
+      {
+        $addFields: {
+          _paidCount: {
+            $let: {
+              vars: {
+                m: {
+                  $arrayElemAt: [
+                    {
+                      $filter: {
+                        input: '$_emiCounts',
+                        cond: { $eq: ['$$this._id', 'paid'] }
+                      }
+                    },
+                    0
+                  ]
+                }
+              },
+              in: { $ifNull: ['$$m.count', 0] }
+            }
+          },
+          _failedCount: {
+            $let: {
+              vars: {
+                m: {
+                  $arrayElemAt: [
+                    {
+                      $filter: {
+                        input: '$_emiCounts',
+                        cond: { $eq: ['$$this._id', 'failed'] }
+                      }
+                    },
+                    0
+                  ]
+                }
+              },
+              in: { $ifNull: ['$$m.count', 0] }
+            }
+          },
+          _pendingCount: {
+            $let: {
+              vars: {
+                m: {
+                  $arrayElemAt: [
+                    {
+                      $filter: {
+                        input: '$_emiCounts',
+                        cond: { $eq: ['$$this._id', 'pending'] }
+                      }
+                    },
+                    0
+                  ]
+                }
+              },
+              in: { $ifNull: ['$$m.count', 0] }
+            }
+          }
+        }
+      },
+      {
+        $addFields: {
+          _isClosed: {
+            $and: [
+              { $gte: ['$_paidCount', '$durationMonths'] },
+              { $eq: ['$_failedCount', 0] },
+              { $eq: ['$_pendingCount', 0] }
+            ]
+          }
+        }
+      },
+      { $match: { _isClosed: loanStatus === 'closed' } },
+      {
+        $facet: {
+          rows: [
+            { $sort: { createdAt: -1 } },
+            { $skip: skip },
+            { $limit: limit },
+            { $project: { _id: 1 } }
+          ],
+          meta: [{ $count: 'total' }]
+        }
+      }
+    ]);
+
+    const matchedIds = (aggResult?.rows || []).map((r) => r._id);
+    const total = aggResult?.meta?.[0]?.total || 0;
+    const docs =
+      matchedIds.length > 0
+        ? await Customer.find({ _id: { $in: matchedIds } }).sort({ createdAt: -1 })
+        : [];
+    const hydrated = await attachCustomerSummaries(docs);
+    return { items: hydrated, page, limit, total };
+  }
+
   const [items, total] = await Promise.all([
     Customer.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
     Customer.countDocuments(filter)
   ]);
 
+  const hydrated = await attachCustomerSummaries(items);
   return {
-    items: items.map((item) => item.toJSON()),
+    items: hydrated,
     page,
     limit,
     total
@@ -165,8 +372,17 @@ export async function getCustomerById(id) {
     };
   });
 
+  const loanStatus = computeLoanStatus({
+    isActive: customer.isActive,
+    durationMonths: customer.durationMonths,
+    paidCount: progress.paid,
+    failedCount: progress.failed,
+    pendingCount: progress.pending
+  });
+
   return {
     ...customerPlain,
+    loanStatus,
     progress,
     schedule,
     emis: formattedEmis
@@ -345,4 +561,51 @@ export async function updateCustomer({ id, data, actor, req }) {
   }
 
   return target.toJSON();
+}
+
+export async function deleteCustomer({ id, actor, req }) {
+  const target = await Customer.findById(id);
+  if (!target) {
+    throw new AppError(404, 'NOT_FOUND', 'Customer not found');
+  }
+
+  const beforeSnapshot = target.toJSON();
+  let deletedEmiCount = 0;
+
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const hasPayments = await Payment.exists({ customerId: target._id }).session(session);
+      if (hasPayments) {
+        throw new AppError(
+          409,
+          'CONFLICT',
+          'This customer has payment records and cannot be deleted. Deactivate them instead.'
+        );
+      }
+
+      const emiResult = await MonthlyEmi.deleteMany({ customerId: target._id }).session(session);
+      deletedEmiCount = emiResult.deletedCount || 0;
+      await OtpSession.deleteMany({ customerId: target._id }).session(session);
+      await Customer.deleteOne({ _id: target._id }).session(session);
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  await logActivity({
+    actor,
+    action: 'customer.delete',
+    entity: 'customer',
+    entityId: target._id,
+    before: beforeSnapshot,
+    after: { deletedEmiCount },
+    req
+  });
+
+  return {
+    id: String(target._id),
+    loanNumber: target.loanNumber,
+    deletedEmiCount
+  };
 }

@@ -75,7 +75,7 @@ export function OtpCodeInput({
           {label}
         </label>
       )}
-      <div className="flex items-center gap-2" onPaste={handlePaste}>
+      <div className="grid grid-cols-6 gap-2" onPaste={handlePaste}>
         {digits.map((digit, index) => (
           <input
             key={index}
@@ -93,7 +93,7 @@ export function OtpCodeInput({
             onChange={(e) => handleChange(index, e)}
             onKeyDown={(e) => handleKeyDown(index, e)}
             className={[
-              'h-11 w-10 rounded-base border bg-surface text-center font-mono text-[16px] font-medium text-ink sm:w-11',
+              'h-12 w-full min-w-0 rounded-base border bg-surface text-center font-mono text-[18px] font-semibold text-ink',
               'transition-colors duration-150',
               error
                 ? 'border-failed focus:outline-none focus:ring-2 focus:ring-failed focus:border-failed'

@@ -4,6 +4,8 @@ import { Button, Input } from '../../shared/components/ui/index.js';
 import * as payService from '../services/payService.js';
 import { usePaySessionStore } from '../store/paySessionStore.js';
 
+const LOAN_NUMBER_REGEX = /^[A-Z0-9/-]{4,30}$/;
+
 export function LoanLookupPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -27,13 +29,20 @@ export function LoanLookupPage() {
       setError('Enter your loan number.');
       return;
     }
+    if (!LOAN_NUMBER_REGEX.test(trimmed)) {
+      setError('Invalid loan number.');
+      return;
+    }
     setLoading(true);
     try {
       await payService.lookupLoan(trimmed);
       setLoanNumberStore(trimmed);
       navigate('/verify');
     } catch (err) {
-      if (!err?.response && err?.message) {
+      const serverMsg = err?.response?.data?.error?.message;
+      if (serverMsg) {
+        setError(serverMsg);
+      } else if (!err?.response && err?.message) {
         setError(err.message);
       } else {
         setError('Unable to send OTP. Please try again.');

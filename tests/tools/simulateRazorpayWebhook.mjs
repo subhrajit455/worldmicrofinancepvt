@@ -96,12 +96,12 @@ function buildEvent({ event, orderId, paymentId, amount, eventId }) {
   return { id: eventId, event, payload };
 }
 
-function postWebhook(body, signature, eventId) {
+function postWebhook(body, signature, eventId, port) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
-        hostname: 'localhost',
-        port: 5001,
+        hostname: '127.0.0.1',
+        port,
         path: '/api/webhooks/razorpay',
         method: 'POST',
         headers: {
@@ -163,7 +163,12 @@ async function main() {
     signature = createHmac('sha256', secret).update(body).digest('hex');
   }
 
-  const res = await postWebhook(body, signature, eventId);
+  const res = await postWebhook(
+    body,
+    signature,
+    eventId,
+    args.port ? Number(args.port) : Number(env.PORT || 5000)
+  );
   let json;
   try {
     json = JSON.parse(res.body);

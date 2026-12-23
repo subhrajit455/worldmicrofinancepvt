@@ -160,6 +160,13 @@ export function PaymentSummaryPage() {
 
   const { maskedName, loanNumber, maskedPhone, items, totals, asOf, sessionExpiresAt } = data;
   const showMonthTotal = items.length > 1;
+  const formattedTotal = formatPaise(totals.total);
+  const totalSizeClass =
+    formattedTotal.length >= 15
+      ? 'text-[20px] sm:text-[26px]'
+      : formattedTotal.length >= 12
+        ? 'text-[24px] sm:text-[30px]'
+        : 'text-[28px] sm:text-[32px]';
 
   let sessionText = '';
   if (sessionExpiresAt) {
@@ -172,7 +179,7 @@ export function PaymentSummaryPage() {
 
   return (
     <div className="mx-auto max-w-[480px] flex flex-col">
-      <div className="flex flex-col gap-4 pb-[calc(60px+env(safe-area-inset-bottom))] sm:pb-0">
+      <div className="flex flex-col gap-4 pb-[calc(88px+env(safe-area-inset-bottom))] sm:pb-0">
         <div className="flex flex-col gap-2">
           <h1 className="text-[24px] font-semibold text-ink">Payment summary</h1>
           <p className="text-[16px] text-text-muted">
@@ -248,12 +255,14 @@ export function PaymentSummaryPage() {
         )}
 
         <div className="rounded-base border border-border bg-accent-soft p-4">
-          <div className="flex justify-between items-baseline">
-            <div>
-              <p className="text-[14px] text-text-muted">Total payable</p>
-            </div>
-            <span className="text-[32px] font-semibold font-mono text-failed tabular-nums">
-              {formatPaise(totals.total)}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <p className="shrink-0 whitespace-nowrap text-[14px] font-medium text-text-muted">
+              Total payable
+            </p>
+            <span
+              className={`ml-auto whitespace-nowrap font-mono font-semibold leading-tight tabular-nums text-failed ${totalSizeClass}`}
+            >
+              {formattedTotal}
             </span>
           </div>
         </div>
@@ -270,7 +279,7 @@ export function PaymentSummaryPage() {
           fullWidth
           onClick={() => handlePay(totals.total)}
         >
-          Pay {formatPaise(totals.total)}
+          Pay now
         </Button>
       </div>
 
@@ -285,20 +294,21 @@ export function PaymentSummaryPage() {
       </div>
 
       <div className="fixed bottom-0 left-0 right-0 sm:hidden z-[50]">
-        <div className="mx-auto max-w-[480px] w-full border-t border-border bg-surface px-4" style={{ paddingBottom: 'max(6px, env(safe-area-inset-bottom))' }}>
-          <div className="pt-4">
-            <Button
-              type="button"
-              variant="primary"
-              size="customer"
-              loading={isCreating}
-              disabled={isCreating}
-              fullWidth
-              onClick={() => handlePay(totals.total)}
-            >
-              Pay {formatPaise(totals.total)}
-            </Button>
-          </div>
+        <div
+          className="mx-auto w-full max-w-[480px] border-t border-border bg-surface px-4 pt-4"
+          style={{ paddingBottom: 'calc(16px + env(safe-area-inset-bottom))' }}
+        >
+          <Button
+            type="button"
+            variant="primary"
+            size="customer"
+            loading={isCreating}
+            disabled={isCreating}
+            fullWidth
+            onClick={() => handlePay(totals.total)}
+          >
+            Pay now
+          </Button>
         </div>
       </div>
     </div>

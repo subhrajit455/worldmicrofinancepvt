@@ -71,6 +71,15 @@ export async function updateCustomer(req, res) {
   res.status(200).json({ success: true, data });
 }
 
+export async function deleteCustomer(req, res) {
+  const data = await customerService.deleteCustomer({
+    id: req.params.id,
+    actor: req.admin,
+    req
+  });
+  res.status(200).json({ success: true, data });
+}
+
 export async function downloadTemplate(_req, res) {
   const buffer = await bulkUploadService.generateTemplateBuffer();
   res.setHeader(

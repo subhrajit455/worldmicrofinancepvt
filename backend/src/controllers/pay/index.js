@@ -8,7 +8,7 @@ import * as receiptService from '../../services/receiptService.js';
 import { AppError } from '../../utils/appError.js';
 
 const LOOKUP_MESSAGE =
-  'If this loan is eligible, an OTP has been sent to the registered mobile number.';
+  'An OTP has been sent to your registered mobile number.';
 
 function getSessionCookieOptions() {
   return {

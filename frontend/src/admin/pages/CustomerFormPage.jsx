@@ -5,12 +5,14 @@ import {
   Card,
   EmptyState,
   Input,
+  Select,
   Spinner,
   useToast
 } from '../../shared/components/ui/index.js';
 import { paiseToRupeesInput, rupeesToPaise } from '../../shared/utils/money.js';
 import { getApiErrorMessage } from '../services/authService.js';
 import * as customerService from '../services/customerService.js';
+import { useAwaitingCountStore } from '../store/awaitingCountStore.js';
 
 const INITIAL_FORM = {
   name: '',
@@ -20,7 +22,8 @@ const INITIAL_FORM = {
   loanStartDate: '',
   durationMonths: '',
   emiAmountRupees: '',
-  emiDueDay: ''
+  emiDueDay: '',
+  isActive: 'true'
 };
 
 export default function CustomerFormPage() {
@@ -28,6 +31,7 @@ export default function CustomerFormPage() {
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const toast = useToast();
+  const refreshAwaitingCount = useAwaitingCountStore((s) => s.refreshCount);
 
   const [form, setForm] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState({});
@@ -57,7 +61,8 @@ export default function CustomerFormPage() {
           loanStartDate: customer.loanStartDate || '',
           durationMonths: String(customer.durationMonths || ''),
           emiAmountRupees: paiseToRupeesInput(customer.emiAmount),
-          emiDueDay: String(customer.emiDueDay || '')
+          emiDueDay: String(customer.emiDueDay || ''),
+          isActive: customer.isActive === false ? 'false' : 'true'
         });
       } catch (err) {
         if (cancelled) {
@@ -136,7 +141,9 @@ export default function CustomerFormPage() {
       }
 
       if (isEdit) {
+        payload.isActive = form.isActive === 'true';
         await customerService.updateCustomer(id, payload);
+        refreshAwaitingCount();
         toast.success('Customer updated.');
         navigate(`/admin/customers/${id}`, { replace: true });
       } else {
@@ -268,6 +275,23 @@ export default function CustomerFormPage() {
             value={form.emiDueDay}
             onChange={(e) => setForm((f) => ({ ...f, emiDueDay: e.target.value }))}
           />
+          {isEdit && (
+            <div className="md:col-span-2">
+              <Select
+                label="Status"
+                size="admin"
+                value={form.isActive}
+                onChange={(e) => setForm((f) => ({ ...f, isActive: e.target.value }))}
+                options={[
+                  { value: 'true', label: 'Active' },
+                  { value: 'false', label: 'Inactive' }
+                ]}
+              />
+              <p className="mt-1 text-[12px] text-text-muted">
+                Inactive customers cannot use the payment page.
+              </p>
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-2 pt-2 md:col-span-2">
             <Button type="submit" size="admin" loading={submitting}>

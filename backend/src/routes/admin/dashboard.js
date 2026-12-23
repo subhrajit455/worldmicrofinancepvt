@@ -75,7 +75,7 @@ router.get(
       activeCustomerIds.length > 0
         ? await MonthlyEmi.countDocuments({
             status: 'pending',
-            dueDate: { $lte: today },
+            dueDate: { $lt: today },
             customerId: { $in: activeCustomerIds }
           })
         : 0;

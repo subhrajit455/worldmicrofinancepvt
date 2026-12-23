@@ -29,17 +29,29 @@ const CLOUDFLARE_IPV6_CIDRS = [
   '2c0f:f248::/32'
 ];
 
-const cloudflareBlockList = new net.BlockList();
+const PRIVATE_PROXY_IPV4_CIDRS = [
+  '10.0.0.0/8',
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  '100.64.0.0/10'
+];
 
+const cloudflareBlockList = new net.BlockList();
 for (const cidr of CLOUDFLARE_IPV4_CIDRS) {
   const [address, prefix] = cidr.split('/');
   cloudflareBlockList.addSubnet(address, Number(prefix), 'ipv4');
 }
-
 for (const cidr of CLOUDFLARE_IPV6_CIDRS) {
   const [address, prefix] = cidr.split('/');
   cloudflareBlockList.addSubnet(address, Number(prefix), 'ipv6');
 }
+
+const privateProxyBlockList = new net.BlockList();
+for (const cidr of PRIVATE_PROXY_IPV4_CIDRS) {
+  const [address, prefix] = cidr.split('/');
+  privateProxyBlockList.addSubnet(address, Number(prefix), 'ipv4');
+}
+privateProxyBlockList.addSubnet('fc00::', 7, 'ipv6');
 
 function normalizeIp(rawIp) {
   if (!rawIp || typeof rawIp !== 'string') {
@@ -64,6 +76,18 @@ function isCloudflareIp(ip) {
   return false;
 }
 
+function isPrivateProxyIp(ip) {
+  const normalized = normalizeIp(ip);
+  const family = net.isIP(normalized);
+  if (family === 4) {
+    return privateProxyBlockList.check(normalized, 'ipv4');
+  }
+  if (family === 6) {
+    return privateProxyBlockList.check(normalized, 'ipv6');
+  }
+  return false;
+}
+
 function isLoopbackIp(ip) {
   const normalized = normalizeIp(ip);
   return normalized === '127.0.0.1' || normalized === '::1';
@@ -77,12 +101,26 @@ function getSingleHeaderIp(headerValue) {
   return net.isIP(candidate) ? candidate : '';
 }
 
-export function resolveClientIp(req) {
+function getRightmostNonPrivateForwardedIp(headerValue) {
+  const raw = Array.isArray(headerValue) ? headerValue.join(',') : headerValue;
+  if (!raw || typeof raw !== 'string') {
+    return '';
+  }
+  const parts = raw.split(',').map((item) => normalizeIp(item)).filter((ip) => net.isIP(ip));
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    if (!isPrivateProxyIp(parts[i]) && !isLoopbackIp(parts[i])) {
+      return parts[i];
+    }
+  }
+  return parts[parts.length - 1] || '';
+}
+
+export function resolveClientIp(req, options = {}) {
+  const trustCloudflare = options.trustCloudflare ?? env.TRUST_CLOUDFLARE;
+  const trustPrivateProxy = options.trustPrivateProxy ?? env.TRUST_PROXY_PRIVATE;
   const socketIp = normalizeIp(req.socket?.remoteAddress || '');
 
-  if (env.TRUST_CLOUDFLARE) {
-    // Behind local Nginx with real_ip_header CF-Connecting-IP and Cloudflare set_real_ip_from ranges:
-    // Nginx sets X-Real-IP to $remote_addr, overwriting any client-supplied value.
+  if (trustCloudflare) {
     if (isLoopbackIp(socketIp)) {
       const nginxRealIp = getSingleHeaderIp(req.headers['x-real-ip']);
       if (nginxRealIp) {
@@ -96,6 +134,25 @@ export function resolveClientIp(req) {
       if (cfIp) {
         return cfIp;
       }
+    }
+  }
+
+  // PaaS reverse proxies (such as Render) connect over internal private IPs and
+  // append the real TCP peer to the right end of X-Forwarded-For.
+  if (trustPrivateProxy && (isPrivateProxyIp(socketIp) || isLoopbackIp(socketIp))) {
+    const peerIp = getRightmostNonPrivateForwardedIp(req.headers['x-forwarded-for']);
+    if (peerIp) {
+      if (trustCloudflare && isCloudflareIp(peerIp)) {
+        const cfIp = getSingleHeaderIp(req.headers['cf-connecting-ip']);
+        if (cfIp) {
+          return cfIp;
+        }
+      }
+      return peerIp;
+    }
+    const realIp = getSingleHeaderIp(req.headers['x-real-ip']);
+    if (realIp) {
+      return realIp;
     }
   }
 

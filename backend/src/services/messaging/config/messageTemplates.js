@@ -4,10 +4,6 @@ const APP_NAME = env.APP_NAME;
 
 export const messageTemplates = {
   otp: {
-    sms: {
-      body: ({ otp, minutes }) =>
-        `${otp} is your OTP to pay your overdue EMI with ${APP_NAME}. Valid for ${minutes} minutes. Do not share it with anyone.`
-    },
     whatsapp: {
       templateName: 'otp_verification',
       variables: ['otp'],
@@ -26,11 +22,18 @@ export function renderTemplate(channel, templateKey, variables) {
   if (!channelTemplate) {
     throw new Error(`No ${channel} template for ${templateKey}`);
   }
-  if (channelTemplate.body) {
-    return channelTemplate.body(variables);
-  }
   if (channelTemplate.text) {
     return channelTemplate.text(variables);
   }
   return '';
+}
+
+export function getTemplateVariables(channel, templateKey, variables) {
+  const channelTemplate = messageTemplates[templateKey]?.[channel];
+  if (!channelTemplate?.variables) {
+    return '';
+  }
+  return channelTemplate.variables
+    .map((key) => String(variables?.[key] ?? ''))
+    .join('|');
 }

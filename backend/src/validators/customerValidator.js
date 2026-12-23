@@ -109,6 +109,7 @@ export const listCustomersValidator = {
         .enum(['true', 'false'])
         .transform((value) => value === 'true')
         .optional(),
+      loanStatus: z.enum(['active', 'closed', 'inactive']).optional(),
       page: z.coerce.number().int().min(1).default(1),
       limit: z.coerce.number().int().min(1).max(100).default(25)
     })
@@ -175,11 +176,7 @@ export const generateCustomerEmisValidator = {
       markEarlierPaid: z
         .object({
           beforeMonth: monthSchema,
-          reason: z
-            .string()
-            .trim()
-            .min(5, 'Reason must be at least 5 characters')
-            .max(500)
+          reason: z.string().trim().max(500).optional()
         })
         .strict()
         .optional()
@@ -214,15 +211,6 @@ export const bulkUpdateCustomerMonthsStatusValidator = {
       reason: z.string().trim().max(500).optional()
     })
     .strict()
-    .superRefine((data, ctx) => {
-      if (data.status === 'paid' && (!data.reason || data.reason.trim().length < 5)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['reason'],
-          message: 'Reason (at least 5 characters) is required when marking EMIs as paid'
-        });
-      }
-    })
 };
 
 export { noFormulaInjection };

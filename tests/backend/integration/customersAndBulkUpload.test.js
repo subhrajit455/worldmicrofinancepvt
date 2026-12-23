@@ -4,8 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { Customer } from '../../../backend/src/models/Customer.js';
+import { MonthlyEmi } from '../../../backend/src/models/MonthlyEmi.js';
+import { Payment } from '../../../backend/src/models/Payment.js';
+import { ActivityLog } from '../../../backend/src/models/ActivityLog.js';
 import { connectTestDb, clearTestDb, disconnectTestDb } from '../../helpers/db.js';
-import { seedAdmin, seedCustomer, seedEmi } from '../../helpers/seed.js';
+import { seedAdmin, seedChargeSettings, seedCustomer, seedEmi } from '../../helpers/seed.js';
 import { getTestApp, createAdminAgent } from '../../helpers/appAgent.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -197,5 +200,214 @@ describe('customers CRUD, schedule locking, and bulk upload', () => {
         contentType: 'text/csv'
       });
     expect(tooBig.status).toBe(400);
+  });
+
+  it('includes failedCount and calculated dueAmount on customer list items', async () => {
+    const app = getTestApp();
+    const staff = await seedAdmin({ email: 'listdue@example.test', role: 'staff' });
+    const { cookieHeader } = createAdminAgent(staff);
+
+    await seedChargeSettings();
+
+    const withDues = await seedCustomer({ loanNumber: 'LISTDUE1', name: 'Due Customer' });
+    const noDues = await seedCustomer({ loanNumber: 'LISTCLR1', name: 'Clear Customer' });
+
+    await seedEmi({
+      customer: withDues,
+      month: '2026-11',
+      dueDate: new Date('2026-11-05T00:00:00.000Z'),
+      status: 'failed'
+    });
+    await seedEmi({
+      customer: withDues,
+      month: '2026-12',
+      dueDate: new Date('2026-12-10T00:00:00.000Z'),
+      status: 'failed'
+    });
+    await seedEmi({
+      customer: noDues,
+      month: '2026-12',
+      dueDate: new Date('2026-12-10T00:00:00.000Z'),
+      status: 'paid',
+      paidVia: 'manual',
+      paidAt: new Date('2026-12-11T00:00:00.000Z')
+    });
+
+    const res = await request(app)
+      .get('/api/admin/customers')
+      .set('Cookie', cookieHeader);
+    expect(res.status).toBe(200);
+
+    const byLoan = new Map(res.body.data.items.map((item) => [item.loanNumber, item]));
+    expect(byLoan.get('LISTDUE1').failedCount).toBe(2);
+    expect(byLoan.get('LISTDUE1').dueAmount).toBe(1156500);
+    expect(byLoan.get('LISTCLR1').failedCount).toBe(0);
+    expect(byLoan.get('LISTCLR1').dueAmount).toBe(0);
+  });
+
+  it('deletes a customer without payment records along with unpaid EMIs, and blocks deletion when payment records exist', async () => {
+    const app = getTestApp();
+    const staff = await seedAdmin({ email: 'delcust@example.test', role: 'staff' });
+    const { cookieHeader } = createAdminAgent(staff);
+
+    const deletable = await seedCustomer({ loanNumber: 'DELCUST1', name: 'Deletable One' });
+    await seedEmi({ customer: deletable, month: '2026-11', status: 'pending' });
+    await seedEmi({ customer: deletable, month: '2026-12', status: 'failed' });
+
+    const withPayment = await seedCustomer({ loanNumber: 'NODEL01', name: 'Paid Customer' });
+    const paidEmi = await seedEmi({
+      customer: withPayment,
+      month: '2026-12',
+      status: 'paid',
+      paidVia: 'razorpay',
+      paidAt: new Date('2026-12-10T06:00:00.000Z')
+    });
+    await Payment.create({
+      orderId: 'order_del_test_01',
+      paymentId: 'pay_del_test_01',
+      receiptNo: 'RCP-2026-990001',
+      customerId: withPayment._id,
+      loanNumber: withPayment.loanNumber,
+      emiIds: [paidEmi._id],
+      currency: 'INR',
+      breakdown: {
+        emi: 534000,
+        lateDays: 0,
+        charges: 0,
+        gst: 0,
+        total: 534000,
+        items: [
+          {
+            emiId: paidEmi._id,
+            month: '2026-12',
+            dueDate: '2026-12-05',
+            emi: 534000,
+            lateDays: 0,
+            charges: 0,
+            gst: 0,
+            total: 534000
+          }
+        ]
+      },
+      status: 'paid',
+      paidAt: new Date('2026-12-10T06:00:00.000Z')
+    });
+
+    // Cannot delete customer with payment records -> 409
+    const blocked = await request(app)
+      .delete(`/api/admin/customers/${withPayment._id}`)
+      .set('Cookie', cookieHeader);
+    expect(blocked.status).toBe(409);
+    expect(await Customer.findById(withPayment._id)).not.toBeNull();
+
+    // Can delete customer without payment records -> 200, removes customer & EMIs, writes activity log
+    const ok = await request(app)
+      .delete(`/api/admin/customers/${deletable._id}`)
+      .set('Cookie', cookieHeader);
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.deletedEmiCount).toBe(2);
+    expect(await Customer.findById(deletable._id)).toBeNull();
+    expect(await MonthlyEmi.countDocuments({ customerId: deletable._id })).toBe(0);
+
+    const logEntry = await ActivityLog.findOne({
+      action: 'customer.delete',
+      entityId: deletable._id
+    }).lean();
+    expect(logEntry).not.toBeNull();
+    expect(logEntry.before.loanNumber).toBe('DELCUST1');
+  });
+
+  it('derives loanStatus as closed only when all durationMonths EMIs are paid, and filters by loanStatus', async () => {
+    const app = getTestApp();
+    const staff = await seedAdmin({ email: 'statusfilter@example.test', role: 'staff' });
+    const { cookieHeader } = createAdminAgent(staff);
+
+    const closedCust = await seedCustomer({
+      loanNumber: 'CLOSED01',
+      name: 'Closed Loan',
+      loanStartDate: new Date('2026-09-05T00:00:00.000Z'),
+      durationMonths: 2,
+      emiDueDay: 5,
+      isActive: true
+    });
+    await seedEmi({
+      customer: closedCust,
+      month: '2026-10',
+      dueDate: new Date('2026-10-05T00:00:00.000Z'),
+      status: 'paid',
+      paidVia: 'manual',
+      paidAt: new Date('2026-10-06T00:00:00.000Z')
+    });
+    await seedEmi({
+      customer: closedCust,
+      month: '2026-11',
+      dueDate: new Date('2026-11-05T00:00:00.000Z'),
+      status: 'paid',
+      paidVia: 'manual',
+      paidAt: new Date('2026-11-06T00:00:00.000Z')
+    });
+
+    const overdueEndedCust = await seedCustomer({
+      loanNumber: 'OPEN0001',
+      name: 'Tenure Ended But Unpaid',
+      loanStartDate: new Date('2026-09-05T00:00:00.000Z'),
+      durationMonths: 2,
+      emiDueDay: 5,
+      isActive: true
+    });
+    await seedEmi({
+      customer: overdueEndedCust,
+      month: '2026-10',
+      dueDate: new Date('2026-10-05T00:00:00.000Z'),
+      status: 'paid',
+      paidVia: 'manual',
+      paidAt: new Date('2026-10-06T00:00:00.000Z')
+    });
+    await seedEmi({
+      customer: overdueEndedCust,
+      month: '2026-11',
+      dueDate: new Date('2026-11-05T00:00:00.000Z'),
+      status: 'failed'
+    });
+
+    const inactiveCust = await seedCustomer({
+      loanNumber: 'INACTV01',
+      name: 'Inactive Customer',
+      isActive: false
+    });
+
+    const detail = await request(app)
+      .get(`/api/admin/customers/${closedCust._id}`)
+      .set('Cookie', cookieHeader);
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.loanStatus).toBe('closed');
+
+    const allRes = await request(app)
+      .get('/api/admin/customers')
+      .set('Cookie', cookieHeader);
+    expect(allRes.status).toBe(200);
+    const byLoan = new Map(allRes.body.data.items.map((c) => [c.loanNumber, c.loanStatus]));
+    expect(byLoan.get('CLOSED01')).toBe('closed');
+    expect(byLoan.get('OPEN0001')).toBe('active');
+    expect(byLoan.get('INACTV01')).toBe('inactive');
+
+    const closedFilter = await request(app)
+      .get('/api/admin/customers?loanStatus=closed')
+      .set('Cookie', cookieHeader);
+    expect(closedFilter.status).toBe(200);
+    expect(closedFilter.body.data.items.map((c) => c.loanNumber)).toEqual(['CLOSED01']);
+
+    const activeFilter = await request(app)
+      .get('/api/admin/customers?loanStatus=active')
+      .set('Cookie', cookieHeader);
+    expect(activeFilter.status).toBe(200);
+    expect(activeFilter.body.data.items.map((c) => c.loanNumber)).toEqual(['OPEN0001']);
+
+    const inactiveFilter = await request(app)
+      .get('/api/admin/customers?loanStatus=inactive')
+      .set('Cookie', cookieHeader);
+    expect(inactiveFilter.status).toBe(200);
+    expect(inactiveFilter.body.data.items.map((c) => c.loanNumber)).toEqual(['INACTV01']);
+    expect(inactiveCust.isActive).toBe(false);
   });
 });

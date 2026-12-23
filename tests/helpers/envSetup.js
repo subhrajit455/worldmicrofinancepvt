@@ -48,8 +48,7 @@ process.env.TWO_FACTOR_ENC_KEY =
 process.env.SEED_ADMIN_EMAIL = 'seed-admin@example.test';
 process.env.SEED_ADMIN_PASSWORD = 'SeedPassword1234';
 
-process.env.SMS_PROVIDER = 'mock';
-process.env.OTP_CHANNEL = 'sms';
+process.env.WHATSAPP_PROVIDER = 'mock';
 process.env.OTP_EXPIRY_MINUTES = '5';
 process.env.OTP_MAX_ATTEMPTS = '5';
 process.env.OTP_RESEND_COOLDOWN_SECONDS = '60';

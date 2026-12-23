@@ -18,6 +18,7 @@ import {
 import { useAuthStore } from '../../store/authStore.js';
 import { useAwaitingCountStore } from '../../store/awaitingCountStore.js';
 import { BrandMark, Button } from '../../../shared/components/ui/index.js';
+import { companyGstin } from '../../../shared/config/brand.js';
 
 const PRIMARY_NAV = [
   { label: 'Dashboard', to: '/admin', icon: LayoutDashboard, exact: true },
@@ -71,7 +72,7 @@ function SidebarContent({ currentPath, role, mustChangePassword, awaitingCount }
   return (
     <div className="flex h-full flex-col">
       <div className="flex min-h-14 items-center px-4 py-2">
-        <BrandMark />
+        <BrandMark subtitle={companyGstin ? `GSTIN: ${companyGstin}` : undefined} />
       </div>
       <div className="h-[3px] w-full bg-accent" aria-hidden="true" />
       {!mustChangePassword && (
@@ -197,8 +198,8 @@ export function AdminLayout({ title = 'Admin Portal', children }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="border-b border-border bg-surface">
-          <div className="flex h-14 items-center justify-between gap-3 px-4 lg:px-6">
+        <header className="sticky top-0 z-30 border-b border-border bg-surface">
+          <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-1.5 lg:px-6">
             <div className="flex min-w-0 items-center gap-2">
               <button
                 type="button"
@@ -209,7 +210,7 @@ export function AdminLayout({ title = 'Admin Portal', children }) {
                 <Menu size={20} strokeWidth={1.5} aria-hidden="true" />
               </button>
               <div className="min-w-0 lg:hidden">
-                <BrandMark />
+                <BrandMark subtitle={companyGstin ? `GSTIN: ${companyGstin}` : undefined} />
               </div>
               <h1 className="hidden truncate text-[16px] font-semibold text-ink lg:block lg:text-[20px]">
                 {title}

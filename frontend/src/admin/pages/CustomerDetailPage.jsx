@@ -16,6 +16,7 @@ import { formatDate, formatMonth } from '../../shared/utils/dates.js';
 import { formatPaise } from '../../shared/utils/money.js';
 import { CustomerBulkStatusModal } from '../components/customers/CustomerBulkStatusModal.jsx';
 import { CustomerFloatingSidebar } from '../components/customers/CustomerFloatingSidebar.jsx';
+import { FailedBreakdownModal } from '../components/customers/FailedBreakdownModal.jsx';
 import { AdjustChargeModal } from '../components/forms/AdjustChargeModal.jsx';
 import { ChangeStatusModal } from '../components/forms/ChangeStatusModal.jsx';
 import { getApiErrorMessage } from '../services/authService.js';
@@ -69,6 +70,7 @@ export default function CustomerDetailPage() {
 
   const [adjustTarget, setAdjustTarget] = useState(null);
   const [statusTarget, setStatusTarget] = useState(null);
+  const [breakdownTarget, setBreakdownTarget] = useState(null);
 
   const [selectedMonths, setSelectedMonths] = useState([]);
   const lastClickedMonthRef = useRef(null);
@@ -125,23 +127,23 @@ export default function CustomerDetailPage() {
 
   const schedule = useMemo(() => customer?.schedule || [], [customer]);
 
-  const isRowSelectable = useCallback(
-    (row) => {
-      if (!row || row.state === 'upcoming') {
-        return false;
-      }
-      if (
-        row.state === 'created' &&
-        row.status === 'paid' &&
-        row.paidVia === 'razorpay' &&
-        role !== 'superadmin'
-      ) {
-        return false;
-      }
-      return true;
-    },
-    [role]
-  );
+  const breakdownByEmiId = useMemo(() => {
+    const map = new Map();
+    for (const item of breakdown?.items || []) {
+      map.set(item.emiId, item);
+    }
+    return map;
+  }, [breakdown]);
+
+  const isRowSelectable = useCallback((row) => {
+    if (!row || row.state === 'upcoming') {
+      return false;
+    }
+    if (row.state === 'created' && row.status === 'paid') {
+      return false;
+    }
+    return true;
+  }, []);
 
   const selectableMonths = useMemo(
     () => schedule.filter(isRowSelectable).map((row) => row.month),
@@ -273,11 +275,7 @@ export default function CustomerDetailPage() {
     event.preventDefault();
     setBulkReasonError('');
     const trimmed = bulkReason.trim();
-    if (trimmed.length < 5) {
-      setBulkReasonError('Reason must be at least 5 characters.');
-      return;
-    }
-    executeBulkStatusUpdate(bulkReasonTarget, trimmed);
+    executeBulkStatusUpdate(bulkReasonTarget, trimmed || undefined);
   }
 
   function openBackfillModal() {
@@ -308,13 +306,9 @@ export default function CustomerDetailPage() {
 
     if (markEarlier) {
       const trimmed = backfillReason.trim();
-      if (trimmed.length < 5) {
-        setBackfillError('Reason must be at least 5 characters.');
-        return;
-      }
       payload.markEarlierPaid = {
         beforeMonth,
-        reason: trimmed
+        ...(trimmed ? { reason: trimmed } : {})
       };
     }
 
@@ -422,10 +416,12 @@ export default function CustomerDetailPage() {
               id: item.emiId,
               customerName: customer.name,
               loanNumber: customer.loanNumber,
+              month: item.month,
               status: 'failed',
               adjustment: item.adjustment
             })
           }
+          onViewBreakdown={(item) => setBreakdownTarget(item)}
         />
 
         <div className="flex min-w-0 flex-col gap-4 lg:order-1">
@@ -473,101 +469,114 @@ export default function CustomerDetailPage() {
               </p>
             )}
 
-            <div className="sticky top-0 z-10 mt-3 rounded-base border border-border bg-surface p-3">
-              {selectedMonths.length > 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-ink">
-                      {selectedMonths.length} month(s) selected
+            {schedule.length > 0 ? (
+              <div className="mt-4 overflow-hidden rounded-base border border-border bg-surface">
+                <div
+                  className={[
+                    'sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5',
+                    selectedMonths.length > 0 ? 'bg-primary-soft' : 'bg-bg'
+                  ].join(' ')}
+                >
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label
+                      className={[
+                        'inline-flex min-h-[36px] items-center gap-2 text-[13px] font-medium text-ink',
+                        selectableMonths.length > 0
+                          ? 'cursor-pointer'
+                          : 'cursor-not-allowed opacity-60'
+                      ].join(' ')}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label="Select all unpaid months"
+                        checked={allEligibleSelected}
+                        disabled={selectableMonths.length === 0 || bulkUpdating}
+                        onChange={toggleSelectAllEligible}
+                        className="h-4 w-4 rounded border-border-strong text-primary"
+                      />
+                      <span>
+                        {selectableMonths.length > 0
+                          ? `Select all unpaid (${selectableMonths.length})`
+                          : 'No unpaid months to select'}
+                      </span>
+                    </label>
+                    {selectedMonths.length > 0 && (
+                      <>
+                        <span className="rounded-base bg-surface px-2 py-0.5 text-[12px] font-semibold text-primary">
+                          {selectedMonths.length} selected
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="admin"
+                          disabled={bulkUpdating}
+                          onClick={() => {
+                            setSelectedMonths([]);
+                            lastClickedMonthRef.current = null;
+                          }}
+                        >
+                          Clear
+                        </Button>
+                      </>
+                    )}
+                  </div>
+
+                  {selectedMonths.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="admin"
+                        variant="primary"
+                        loading={bulkUpdating}
+                        onClick={() => handleQuickBulkStatus('paid')}
+                      >
+                        Mark Paid
+                      </Button>
+                      <Button
+                        size="admin"
+                        variant="danger"
+                        loading={bulkUpdating}
+                        onClick={() => handleQuickBulkStatus('failed')}
+                      >
+                        Mark Failed
+                      </Button>
+                      <Button
+                        size="admin"
+                        variant="secondary"
+                        loading={bulkUpdating}
+                        onClick={() => handleQuickBulkStatus('pending')}
+                      >
+                        Mark Pending
+                      </Button>
+                    </div>
+                  ) : (
+                    <span className="hidden text-[12px] text-text-muted sm:inline">
+                      Click any unpaid row to select (Paid &amp; Upcoming locked)
                     </span>
-                    <Button
-                      variant="ghost"
-                      size="admin"
-                      disabled={bulkUpdating}
-                      onClick={() => {
-                        setSelectedMonths([]);
-                        lastClickedMonthRef.current = null;
-                      }}
-                    >
-                      Clear
-                    </Button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="admin"
-                      variant="primary"
-                      loading={bulkUpdating}
-                      onClick={() => handleQuickBulkStatus('paid')}
-                    >
-                      Mark Paid
-                    </Button>
-                    <Button
-                      size="admin"
-                      variant="danger"
-                      loading={bulkUpdating}
-                      onClick={() => handleQuickBulkStatus('failed')}
-                    >
-                      Mark Failed
-                    </Button>
-                    <Button
-                      size="admin"
-                      variant="secondary"
-                      loading={bulkUpdating}
-                      onClick={() => handleQuickBulkStatus('pending')}
-                    >
-                      Mark Pending
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-text-muted">
-                  <span>
-                    Click rows below to select multiple months (upcoming months are
-                    locked).
-                  </span>
-                  {selectableMonths.length > 0 && (
-                    <Button
-                      variant="secondary"
-                      size="admin"
-                      onClick={toggleSelectAllEligible}
-                    >
-                      Select all eligible ({selectableMonths.length})
-                    </Button>
                   )}
                 </div>
-              )}
-            </div>
 
-            {schedule.length > 0 ? (
-              <>
-                <div className="mt-4 hidden overflow-x-auto md:block">
+                <div className="hidden overflow-x-auto md:block">
                   <table className="w-full border-collapse text-left text-[13px]">
-                    <thead className="border-b border-border text-[12px] text-text-muted">
+                    <thead className="border-b border-border bg-bg text-[12px] font-medium text-text-muted">
                       <tr>
-                        <th className="w-11 py-2 pr-2">
-                          <div className="flex min-h-[44px] items-center justify-center">
-                            <input
-                              type="checkbox"
-                              aria-label="Select all eligible months"
-                              checked={allEligibleSelected}
-                              disabled={selectableMonths.length === 0}
-                              onChange={toggleSelectAllEligible}
-                              className="h-4 w-4 cursor-pointer rounded border-border-strong text-primary"
-                            />
-                          </div>
+                        <th className="w-11 px-3 py-2.5">
+                          <span className="sr-only">Select</span>
                         </th>
-                        <th className="py-2 pr-3">Month</th>
-                        <th className="py-2 pr-3">Due date</th>
-                        <th className="py-2 pr-3 text-right">EMI</th>
-                        <th className="py-2 pr-3">Status</th>
-                        <th className="py-2 pr-3">Paid</th>
-                        <th className="py-2 text-center">Actions</th>
+                        <th className="py-2.5 pr-3">Month</th>
+                        <th className="py-2.5 pr-3">Due date</th>
+                        <th className="py-2.5 pr-3 text-right">EMI</th>
+                        <th className="py-2.5 pr-3">Status</th>
+                        <th className="py-2.5 pr-3">Paid</th>
+                        <th className="py-2.5 pr-4 text-center">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
                       {schedule.map((row) => {
                         const selectable = isRowSelectable(row);
                         const selected = selectedSet.has(row.month);
+                        const failedInfo =
+                          row.state === 'created' && row.status === 'failed'
+                            ? breakdownByEmiId.get(row.emiId)
+                            : null;
                         return (
                           <tr
                             key={row.month}
@@ -627,17 +636,39 @@ export default function CustomerDetailPage() {
                                       Needs update
                                     </span>
                                   )}
+                                {failedInfo && (
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setBreakdownTarget(failedInfo);
+                                    }}
+                                    className="text-left text-[11px] font-medium text-failed hover:underline"
+                                  >
+                                    {failedInfo.lateDays}d late · Total{' '}
+                                    {formatPaise(failedInfo.total)}
+                                  </button>
+                                )}
                               </div>
                             </td>
                             <td className="py-2.5 pr-3 align-middle">
                               <PaidDetails row={row} />
                             </td>
                             <td
-                              className="py-2.5 text-center align-middle"
+                              className="py-2.5 pr-4 text-center align-middle"
                               onClick={(event) => event.stopPropagation()}
                             >
                               {(row.state === 'created' || row.state === 'missing') && (
-                                <div className="inline-flex items-center justify-center gap-2">
+                                <div className="inline-flex flex-wrap items-center justify-center gap-2">
+                                  {failedInfo && (
+                                    <Button
+                                      variant="secondary"
+                                      size="admin"
+                                      onClick={() => setBreakdownTarget(failedInfo)}
+                                    >
+                                      Details
+                                    </Button>
+                                  )}
                                   <Button
                                     variant="secondary"
                                     size="admin"
@@ -684,10 +715,14 @@ export default function CustomerDetailPage() {
                   </table>
                 </div>
 
-                <div className="mt-4 flex flex-col gap-3 md:hidden">
+                <div className="flex flex-col gap-3 p-3 md:hidden">
                   {schedule.map((row) => {
                     const selectable = isRowSelectable(row);
                     const selected = selectedSet.has(row.month);
+                    const failedInfo =
+                      row.state === 'created' && row.status === 'failed'
+                        ? breakdownByEmiId.get(row.emiId)
+                        : null;
                     return (
                       <div
                         key={row.month}
@@ -757,12 +792,29 @@ export default function CustomerDetailPage() {
                               </dd>
                             </div>
                           )}
+                          {failedInfo && (
+                            <div className="flex justify-between gap-2">
+                              <dt className="text-text-muted">Total due</dt>
+                              <dd className="font-mono font-medium tabular-nums text-failed">
+                                {formatPaise(failedInfo.total)} ({failedInfo.lateDays}d late)
+                              </dd>
+                            </div>
+                          )}
                         </dl>
                         {(row.state === 'created' || row.state === 'missing') && (
                           <div
                             className="mt-3 flex flex-wrap gap-2 border-t border-border pt-2.5"
                             onClick={(event) => event.stopPropagation()}
                           >
+                            {failedInfo && (
+                              <Button
+                                variant="secondary"
+                                size="admin"
+                                onClick={() => setBreakdownTarget(failedInfo)}
+                              >
+                                Details
+                              </Button>
+                            )}
                             <Button
                               variant="secondary"
                               size="admin"
@@ -805,7 +857,7 @@ export default function CustomerDetailPage() {
                     );
                   })}
                 </div>
-              </>
+              </div>
             ) : (
               <p className="mt-4 text-[13px] text-text-muted">No scheduled EMIs.</p>
             )}
@@ -829,6 +881,25 @@ export default function CustomerDetailPage() {
         emi={adjustTarget}
         onClose={() => setAdjustTarget(null)}
         onSaved={() => loadCustomer({ silent: true })}
+      />
+
+      <FailedBreakdownModal
+        open={Boolean(breakdownTarget)}
+        item={breakdownTarget}
+        customerName={customer.name}
+        loanNumber={customer.loanNumber}
+        asOf={breakdown?.asOf}
+        onClose={() => setBreakdownTarget(null)}
+        onAdjustCharge={(item) =>
+          setAdjustTarget({
+            id: item.emiId,
+            customerName: customer.name,
+            loanNumber: customer.loanNumber,
+            month: item.month,
+            status: 'failed',
+            adjustment: item.adjustment
+          })
+        }
       />
 
       <CustomerBulkStatusModal
@@ -915,10 +986,9 @@ export default function CustomerDetailPage() {
                 options={eligibleBeforeOptions}
               />
               <Input
-                label="Reason"
+                label="Reason (optional)"
                 size="admin"
-                required
-                hint="Minimum 5 characters"
+                hint="Optional note for the activity log"
                 value={backfillReason}
                 onChange={(e) => setBackfillReason(e.target.value)}
               />

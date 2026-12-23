@@ -65,7 +65,7 @@ describe('EMI tracking, status transitions, concurrency, and awaiting-update', (
     expect(future.status).toBe(400);
   });
 
-  it('enforces manual paid reason, PAID_LOCKED for staff on Razorpay EMIs, same-status 400, and superadmin override', async () => {
+  it('allows optional reason on EMI status changes, enforces PAID_LOCKED for staff on Razorpay EMIs, same-status 400, and superadmin override', async () => {
     const app = getTestApp();
     const sa = await seedAdmin({ email: 'lock-sa@example.test', role: 'superadmin' });
     const staff = await seedAdmin({ email: 'lock-staff@example.test', role: 'staff' });
@@ -89,26 +89,28 @@ describe('EMI tracking, status transitions, concurrency, and awaiting-update', (
       .send({ status: 'pending' });
     expect(sameStatus.status).toBe(400);
 
-    // Manual paid without reason rejected
-    const noReason = await request(app)
+    // Manual paid without reason succeeds
+    const manualPaidNoReason = await request(app)
       .put(`/api/admin/emis/${pendingEmi._id}/status`)
       .set('Cookie', staffAgent.cookieHeader)
       .send({ status: 'paid' });
-    expect(noReason.status).toBe(400);
+    expect(manualPaidNoReason.status).toBe(200);
+    expect(manualPaidNoReason.body.data.status).toBe('paid');
 
-    // Manual paid with reason succeeds
+    // Moving away from paid without reason succeeds
+    const leavePaidNoReason = await request(app)
+      .put(`/api/admin/emis/${pendingEmi._id}/status`)
+      .set('Cookie', staffAgent.cookieHeader)
+      .send({ status: 'failed' });
+    expect(leavePaidNoReason.status).toBe(200);
+    expect(leavePaidNoReason.body.data.status).toBe('failed');
+
+    // Manual paid with reason also succeeds
     const manualPaid = await request(app)
       .put(`/api/admin/emis/${pendingEmi._id}/status`)
       .set('Cookie', staffAgent.cookieHeader)
       .send({ status: 'paid', reason: 'Collected cash at branch' });
     expect(manualPaid.status).toBe(200);
-
-    // Moving away from paid without reason rejected
-    const leavePaidNoReason = await request(app)
-      .put(`/api/admin/emis/${pendingEmi._id}/status`)
-      .set('Cookie', staffAgent.cookieHeader)
-      .send({ status: 'failed' });
-    expect(leavePaidNoReason.status).toBe(400);
 
     // Staff cannot override Razorpay-paid EMI -> 403 PAID_LOCKED
     const staffRzp = await request(app)
@@ -118,7 +120,7 @@ describe('EMI tracking, status transitions, concurrency, and awaiting-update', (
     expect(staffRzp.status).toBe(403);
     expect(staffRzp.body.error.code).toBe('PAID_LOCKED');
 
-    // SuperAdmin can override with reason
+    // SuperAdmin can override with optional reason
     const saRzp = await request(app)
       .put(`/api/admin/emis/${rzpPaidEmi._id}/status`)
       .set('Cookie', saAgent.cookieHeader)
@@ -196,9 +198,21 @@ describe('EMI tracking, status transitions, concurrency, and awaiting-update', (
       .set('Cookie', cookieHeader);
     expect(awaitRes.status).toBe(200);
     expect(awaitRes.body.data.items.map((x) => x.id)).toEqual([
-      String(duePending._id),
-      String(dueTodayPending._id)
+      String(duePending._id)
     ]);
+    expect(awaitRes.body.data.customers).toEqual([
+      expect.objectContaining({
+        id: String(activeCust._id),
+        loanNumber: 'AWAIT01',
+        count: 1
+      })
+    ]);
+
+    const filteredCustRes = await request(app)
+      .get(`/api/admin/emis/awaiting-update?customerId=${inactiveCust._id}`)
+      .set('Cookie', cookieHeader);
+    expect(filteredCustRes.status).toBe(200);
+    expect(filteredCustRes.body.data.items).toEqual([]);
 
     const bulkRes = await request(app)
       .put('/api/admin/emis/bulk-status')
@@ -272,5 +286,76 @@ describe('EMI tracking, status transitions, concurrency, and awaiting-update', (
     expect(octAfter.status).toBe('failed');
     expect(sepAfter.status).toBe('failed');
     expect(decAfter.status).toBe('failed');
+  });
+
+  it('supports listing EMIs across all months and all years as well as by year or monthNum', async () => {
+    const app = getTestApp();
+    const staff = await seedAdmin({ email: 'list-all@example.test', role: 'staff' });
+    const { cookieHeader } = createAdminAgent(staff);
+
+    const cust = await seedCustomer({
+      loanNumber: 'ALLMON01',
+      loanStartDate: new Date('2025-01-05T00:00:00.000Z'),
+      durationMonths: 24,
+      emiDueDay: 5
+    });
+
+    await seedEmi({
+      customer: cust,
+      month: '2025-11',
+      dueDate: new Date('2025-11-05T00:00:00.000Z'),
+      status: 'failed'
+    });
+    await seedEmi({
+      customer: cust,
+      month: '2025-12',
+      dueDate: new Date('2025-12-05T00:00:00.000Z'),
+      status: 'paid',
+      paidVia: 'manual',
+      paidAt: new Date('2025-12-06T00:00:00.000Z')
+    });
+    await seedEmi({
+      customer: cust,
+      month: '2026-11',
+      dueDate: new Date('2026-11-05T00:00:00.000Z'),
+      status: 'failed'
+    });
+    await seedEmi({
+      customer: cust,
+      month: '2026-12',
+      dueDate: new Date('2026-12-05T00:00:00.000Z'),
+      status: 'pending'
+    });
+
+    // All months & all years, failed only
+    const allFailed = await request(app)
+      .get('/api/admin/emis?status=failed')
+      .set('Cookie', cookieHeader);
+    expect(allFailed.status).toBe(200);
+    expect(allFailed.body.data.counts).toEqual({ paid: 1, failed: 2, pending: 1 });
+    expect(allFailed.body.data.total).toBe(2);
+    expect(allFailed.body.data.items.map((i) => i.month)).toEqual(['2025-11', '2026-11']);
+
+    // Filter by year only
+    const year2025 = await request(app)
+      .get('/api/admin/emis?year=2025')
+      .set('Cookie', cookieHeader);
+    expect(year2025.status).toBe(200);
+    expect(year2025.body.data.counts).toEqual({ paid: 1, failed: 1, pending: 0 });
+    expect(year2025.body.data.items.map((i) => i.month)).toEqual(['2025-11', '2025-12']);
+
+    // Filter by monthNum across all years
+    const decAllYears = await request(app)
+      .get('/api/admin/emis?monthNum=12')
+      .set('Cookie', cookieHeader);
+    expect(decAllYears.status).toBe(200);
+    expect(decAllYears.body.data.items.map((i) => i.month)).toEqual(['2025-12', '2026-12']);
+
+    // Exact YYYY-MM still works
+    const exactMonth = await request(app)
+      .get('/api/admin/emis?month=2026-12')
+      .set('Cookie', cookieHeader);
+    expect(exactMonth.status).toBe(200);
+    expect(exactMonth.body.data.items.map((i) => i.month)).toEqual(['2026-12']);
   });
 });

@@ -59,10 +59,6 @@ export function ChangeStatusModal({
     }
 
     const trimmedReason = statusReason.trim();
-    if (requiresReason && trimmedReason.length < 5) {
-      setStatusError('A reason (at least 5 characters) is required.');
-      return;
-    }
 
     const payload = {
       status: nextStatus,
@@ -149,10 +145,9 @@ export function ChangeStatusModal({
         />
         {requiresReason && (
           <Input
-            label="Reason"
+            label="Reason (optional)"
             size="admin"
-            required
-            hint="Minimum 5 characters"
+            hint="Optional note for the activity log"
             value={statusReason}
             onChange={(e) => setStatusReason(e.target.value)}
           />

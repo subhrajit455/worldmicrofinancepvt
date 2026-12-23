@@ -59,6 +59,8 @@ export default function UpdatesPage() {
   const [selectedYear, setSelectedYear] = useState('');
   const selectedMonth =
     selectedMonthNum && selectedYear ? `${selectedYear}-${selectedMonthNum}` : '';
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [viewMode, setViewMode] = useState('all'); // 'all' | 'customer'
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
@@ -66,6 +68,7 @@ export default function UpdatesPage() {
   const [pageSize, setPageSize] = useState(25);
 
   const [items, setItems] = useState([]);
+  const [customers, setCustomers] = useState([]);
   const [total, setTotal] = useState(0);
   const [asOf, setAsOf] = useState('');
   const [loading, setLoading] = useState(true);
@@ -96,7 +99,7 @@ export default function UpdatesPage() {
 
   useEffect(() => {
     setSelectedIds([]);
-  }, [selectedMonth, page, pageSize]);
+  }, [selectedMonth, selectedCustomerId, page, pageSize]);
 
   const loadQueue = useCallback(async () => {
     if (abortRef.current) {
@@ -112,6 +115,9 @@ export default function UpdatesPage() {
       if (selectedMonth) {
         params.month = selectedMonth;
       }
+      if (selectedCustomerId) {
+        params.customerId = selectedCustomerId;
+      }
       if (debouncedQ) {
         params.q = debouncedQ;
       }
@@ -122,6 +128,7 @@ export default function UpdatesPage() {
         return;
       }
       setItems(data.items);
+      setCustomers(data.customers || []);
       setTotal(data.total);
       setAsOf(data.asOf);
     } catch (err) {
@@ -139,7 +146,7 @@ export default function UpdatesPage() {
         setLoading(false);
       }
     }
-  }, [page, pageSize, selectedMonth, debouncedQ, toast]);
+  }, [page, pageSize, selectedMonth, selectedCustomerId, debouncedQ, toast]);
 
   useEffect(() => {
     loadQueue();
@@ -151,6 +158,8 @@ export default function UpdatesPage() {
   function handleResetFilters() {
     setSelectedMonthNum('');
     setSelectedYear('');
+    setSelectedCustomerId('');
+    setViewMode('all');
     setSearchInput('');
     setDebouncedQ('');
     setPage(1);
@@ -178,17 +187,13 @@ export default function UpdatesPage() {
     event.preventDefault();
     setBulkPaidError('');
     const trimmed = bulkPaidReason.trim();
-    if (trimmed.length < 5) {
-      setBulkPaidError('Reason must be at least 5 characters.');
-      return;
-    }
 
     setBulkSubmitting(true);
     try {
       const res = await emiService.bulkUpdateEmiStatus({
         ids: selectedIds,
         status: 'paid',
-        reason: trimmed,
+        ...(trimmed ? { reason: trimmed } : {}),
         expectedStatus: 'pending'
       });
       setBulkPaidOpen(false);
@@ -229,7 +234,20 @@ export default function UpdatesPage() {
   }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const hasActiveFilters = Boolean(selectedMonth || searchInput.trim());
+  const hasActiveFilters = Boolean(
+    selectedMonth || selectedCustomerId || searchInput.trim()
+  );
+
+  const customerOptions = useMemo(() => {
+    const list = [{ value: '', label: 'All customers' }];
+    for (const c of customers) {
+      list.push({
+        value: c.id,
+        label: `${c.name} (${c.loanNumber}) · ${c.count}`
+      });
+    }
+    return list;
+  }, [customers]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -262,16 +280,55 @@ export default function UpdatesPage() {
             </h2>
             <span className="text-[12px] text-text-muted">
               {selectedMonth ? formatMonth(selectedMonth) : 'All months'}
+              {customers.length > 0
+                ? ` · ${customers.length} ${customers.length === 1 ? 'customer' : 'customers'}`
+                : ''}
             </span>
           </div>
-          {asOf && (
-            <span className="text-[12px] text-text-muted">
-              Due on or before {formatDate(asOf)} (IST)
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {asOf && (
+              <span className="text-[12px] text-text-muted">
+                Overdue only (due before {formatDate(asOf)} IST)
+              </span>
+            )}
+            <div
+              role="group"
+              aria-label="Queue view mode"
+              className="inline-flex rounded-base border border-border bg-bg p-0.5 text-[12px]"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('all')}
+                className={[
+                  'rounded-base px-2.5 py-1 font-medium transition-colors',
+                  viewMode === 'all'
+                    ? 'bg-surface text-primary'
+                    : 'text-text-muted hover:text-ink'
+                ].join(' ')}
+              >
+                All EMIs
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCustomerId('');
+                  setPage(1);
+                  setViewMode('customer');
+                }}
+                className={[
+                  'rounded-base px-2.5 py-1 font-medium transition-colors',
+                  viewMode === 'customer'
+                    ? 'bg-surface text-primary'
+                    : 'text-text-muted hover:text-ink'
+                ].join(' ')}
+              >
+                Customer wise
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_148px_112px_104px_auto] lg:items-end">
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_220px_140px_104px_96px_auto] lg:items-end">
           <div className="sm:col-span-2 lg:col-span-1">
             <Input
               label="Search customer, loan number or phone"
@@ -281,6 +338,20 @@ export default function UpdatesPage() {
               onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
+          <Select
+            label="Customer"
+            size="admin"
+            value={selectedCustomerId}
+            onChange={(e) => {
+              const nextCustomer = e.target.value;
+              setPage(1);
+              setSelectedCustomerId(nextCustomer);
+              if (nextCustomer) {
+                setViewMode('all');
+              }
+            }}
+            options={customerOptions}
+          />
           <Select
             label="Month"
             size="admin"
@@ -349,7 +420,81 @@ export default function UpdatesPage() {
         <EmptyState message={errorMsg} actionLabel="Retry" onAction={loadQueue} />
       )}
 
-      {!loading && !errorMsg && items.length === 0 && (
+      {!loading && !errorMsg && viewMode === 'customer' && customers.length === 0 && (
+        <EmptyState
+          message={
+            hasActiveFilters
+              ? 'No customers match these filters.'
+              : 'All caught up. No loans are waiting for a status update.'
+          }
+          actionLabel={hasActiveFilters ? 'Reset filters' : undefined}
+          onAction={hasActiveFilters ? handleResetFilters : undefined}
+        />
+      )}
+
+      {!loading && !errorMsg && viewMode === 'customer' && customers.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {customers.map((cust) => {
+            const rangeText =
+              cust.oldestMonth === cust.newestMonth
+                ? formatMonth(cust.oldestMonth)
+                : `${formatMonth(cust.oldestMonth)} – ${formatMonth(cust.newestMonth)}`;
+            return (
+              <Card key={cust.id} className="flex flex-col justify-between gap-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <Link
+                      to={`/admin/customers/${cust.id}`}
+                      className="truncate text-[15px] font-semibold text-ink hover:text-primary hover:underline"
+                    >
+                      {cust.name}
+                    </Link>
+                    <p className="mt-0.5 font-mono text-[12px] text-text-muted">
+                      {cust.loanNumber}
+                      {cust.phone ? ` · ${cust.phone}` : ''}
+                    </p>
+                  </div>
+                  <Badge
+                    status="pending"
+                    label={`${cust.count} pending`}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[13px]">
+                  <div className="text-text-muted">
+                    <span>{rangeText}</span>
+                    <span className="mx-2">·</span>
+                    <span className="font-mono font-medium text-ink">
+                      {formatPaise(cust.totalEmi)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="admin"
+                      onClick={() => {
+                        setPage(1);
+                        setSelectedCustomerId(cust.id);
+                        setViewMode('all');
+                      }}
+                    >
+                      Filter EMIs
+                    </Button>
+                    <Link
+                      to={`/admin/customers/${cust.id}`}
+                      className="inline-flex h-9 items-center rounded-base border border-border px-3 text-[13px] font-medium text-ink hover:bg-bg"
+                    >
+                      Open profile
+                    </Link>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {!loading && !errorMsg && viewMode === 'all' && items.length === 0 && (
         <EmptyState
           message={
             hasActiveFilters
@@ -361,7 +506,7 @@ export default function UpdatesPage() {
         />
       )}
 
-      {!loading && !errorMsg && items.length > 0 && (
+      {!loading && !errorMsg && viewMode === 'all' && items.length > 0 && (
         <div className="overflow-hidden rounded-base border border-border bg-surface">
           <div
             className={[
@@ -714,11 +859,10 @@ export default function UpdatesPage() {
             paid or changed by someone else will be skipped.
           </p>
           <Input
-            label="Reason"
+            label="Reason (optional)"
             size="admin"
-            required
             placeholder="Auto-pay was successful"
-            hint="Minimum 5 characters"
+            hint="Optional note for the activity log"
             value={bulkPaidReason}
             onChange={(e) => setBulkPaidReason(e.target.value)}
           />

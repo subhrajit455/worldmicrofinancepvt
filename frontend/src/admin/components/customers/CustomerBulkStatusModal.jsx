@@ -56,7 +56,7 @@ export function CustomerBulkStatusModal({
       >
         <p className="text-[13px] text-ink">
           {hasPaid
-            ? `Changing a Paid EMI to ${label} requires a reason and clears its paid record.`
+            ? `Changing a Paid EMI to ${label} clears its paid record.`
             : `All ${selectedCount} selected month(s) will be marked as ${label}.`}
         </p>
         {hasMissing && (
@@ -66,10 +66,9 @@ export function CustomerBulkStatusModal({
           </p>
         )}
         <Input
-          label="Reason"
+          label="Reason (optional)"
           size="admin"
-          required
-          hint="Minimum 5 characters"
+          hint="Optional note for the activity log"
           placeholder={
             targetStatus === 'paid'
               ? 'e.g. Paid at branch / bank transfer'

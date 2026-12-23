@@ -56,17 +56,21 @@ Every `/api/pay` response sends `Cache-Control: no-store`.
 ## 4. Public API (customer)
 
 ### POST `/pay/lookup`
-Starts the flow. Returns the same response for every loan, so valid loan numbers cannot be discovered.
+Starts the flow. Checks loan format, existence/active status, and whether any overdue (`failed`) EMI exists before sending the OTP. No personal customer details are revealed before OTP verification.
 
 Request
 ```json
 { "loanNumber": "LN123456" }
 ```
-Response 200 (always, unless validation fails or rate limited)
+Response 200
 ```json
-{ "success": true, "data": { "message": "If this loan is eligible, an OTP has been sent to the registered mobile number." } }
+{ "success": true, "data": { "message": "An OTP has been sent to your registered mobile number." } }
 ```
-Server: only when the loan exists, is active and has at least one `failed` EMI, it creates an `OtpSession` and sends the OTP by SMS.
+Failures
+- `400 VALIDATION_ERROR` for invalid loan number format.
+- `404 LOAN_NOT_FOUND` ("Invalid or incorrect loan number.") if the loan does not exist or is inactive.
+- `400 NO_OVERDUE_EMI` ("No overdue EMI found for this loan number.") if the active loan has no failed EMIs.
+- `429 RATE_LIMITED` when lookup limits are exceeded.
 
 ### POST `/pay/verify-otp`
 Request
@@ -80,7 +84,7 @@ Response 200: sets the `pay_session` cookie.
 Failure 400 `INVALID_OTP` with message "The code is incorrect or has expired." The message is identical for wrong code, expired code, no session and ineligible loan. After 5 wrong attempts the session is invalidated and a new OTP must be requested.
 
 ### POST `/pay/resend-otp`
-Request `{ "loanNumber": "LN123456" }`. Same generic 200 response as lookup. Enforces cooldown and hourly cap; exceeding returns 429.
+Request `{ "loanNumber": "LN123456" }`. Same validation and error behavior as lookup. Enforces cooldown and hourly cap; exceeding returns 429.
 
 ### GET `/pay/summary`
 Requires `pay_session`. Recalculates charges at request time.
@@ -205,10 +209,11 @@ Failure is always 401 with "Invalid email or password". Five failures lock the a
 
 | Method and path | Role | Purpose |
 |---|---|---|
-| `GET /admin/customers` | All | List. Query: `q` (name, loan number or phone), `isActive`, `page`, `limit` |
+| `GET /admin/customers` | All | List. Query: `q` (name, loan number or phone), `isActive`, `loanStatus` (`active` \| `closed` \| `inactive`), `page`, `limit`. Each item includes `failedCount`, `dueAmount` (total payable in paise across failed EMIs), and `loanStatus` |
 | `POST /admin/customers` | All | Create |
-| `GET /admin/customers/:id` | All | Detail with `emis`, `progress`, and `schedule` arrays |
+| `GET /admin/customers/:id` | All | Detail with `loanStatus` (`active` \| `closed` \| `inactive`), `emis`, `progress`, and `schedule` arrays |
 | `PUT /admin/customers/:id` | All | Update, including `isActive` (`loanNumber` is read-only; schedule fields are locked once EMI rows exist) |
+| `DELETE /admin/customers/:id` | All | Delete a customer and unpaid EMI records (rejected with `409 CONFLICT` if payment records exist) |
 | `GET /admin/customers/:id/breakdown` | All | Current charge breakdown (EMI, due date, late days, charges, total) |
 | `POST /admin/customers/:id/emis/generate` | All | Backfill missing EMI rows (`{ throughMonth?, markEarlierPaid?: { beforeMonth, reason } }`) |
 | `PUT /admin/customers/:id/emis/bulk-status` | All | Batch update status across selected scheduled months (`<= currentIstMonth()`; creates missing rows if needed) |
@@ -254,23 +259,23 @@ Confirmed imports (without `dryRun`) also return `importedRows` and `skippedRows
 
 `POST /admin/customers/:id/emis/generate`:
 - `throughMonth`: optional `YYYY-MM`, must be a scheduled month between the first scheduled month and the current IST month (defaults to current IST month, or the last scheduled month if the loan has ended).
-- `markEarlierPaid`: optional `{ beforeMonth, reason }` (`reason` min 5 characters; `beforeMonth` must be a scheduled month <= current IST month and <= `throughMonth`).
+- `markEarlierPaid`: optional `{ beforeMonth, reason? }` (`reason` optional; `beforeMonth` must be a scheduled month <= current IST month and <= `throughMonth`).
 - Returns `{ created, existing, paidCreated, pendingCreated }`. Existing rows are never modified. Logs `emi.backfill` when `created > 0`.
 
 ### 6.3 Monthly EMI tracking
 
 | Method and path | Role | Purpose |
 |---|---|---|
-| `GET /admin/emis` | All | Query: `month` (required, `YYYY-MM`), `status`, `q`, `page`, `limit`. Returns `asOf`, `counts: { paid, failed, pending }`, `items`, `page`, `limit`, `total` |
-| `GET /admin/emis/awaiting-update` | All | Query: `q`, `month` (optional `YYYY-MM`), `page`, `limit`. Pending EMIs of active customers with `dueDate <= todayIst()` |
+| `GET /admin/emis` | All | Query: `month` (optional, `YYYY-MM`), `year` (optional, `YYYY`), `monthNum` (optional, `01`-`12`), `status`, `q`, `page`, `limit`. Omit `month`/`year`/`monthNum` to view all months and years together. Returns `asOf`, `counts: { paid, failed, pending }`, `items`, `page`, `limit`, `total` |
+| `GET /admin/emis/awaiting-update` | All | Query: `q`, `month` (optional `YYYY-MM`), `customerId` (optional), `page`, `limit`. Pending EMIs of active customers with `dueDate < todayIst()` plus customer-wise `customers` summary |
 | `POST /admin/emis/generate` | All | Body `{ "month": "2026-12" }`. Creates `pending` rows for every active customer whose schedule covers that month. Safe to run twice |
 | `PUT /admin/emis/:id/status` | All | Body `{ "status": "failed", "reason": "optional" }` |
 | `PUT /admin/emis/bulk-status` | All | Body `{ "ids": ["…"], "status": "failed" \| "pending" \| "paid", "reason"?, "expectedStatus"? }` for marking up to 500 rows at once |
 
 Rules
-- Setting `paid` manually requires `reason` (min 5 characters).
+- `reason` is optional when changing an EMI status (`paid`, `failed`, or `pending`).
 - Setting an EMI to its current status returns `400 VALIDATION_ERROR`.
-- Changing an EMI that is `paid` via Razorpay returns `403 PAID_LOCKED` for Staff. SuperAdmin must send `reason`.
+- Changing an EMI that is `paid` via Razorpay returns `403 PAID_LOCKED` for Staff. SuperAdmin may override with an optional `reason`.
 - `PAID_LOCKED` is `403` for Staff status changes on Razorpay-paid EMIs. Adjusting or removing an adjustment on a paid EMI uses `400 PAID_LOCKED`.
 - Setting `failed` makes the customer eligible for the public payment flow.
 
@@ -453,14 +458,16 @@ A SuperAdmin cannot deactivate or demote themselves, and the last active SuperAd
 | Variable | Purpose |
 |---|---|
 | `NODE_ENV`, `PORT` | Runtime |
-| `APP_NAME` | Legal company name used in receipts, emails and SMS |
+| `APP_NAME` | Legal company name used in receipts, emails and WhatsApp messages |
 | `MONGO_URI` | MongoDB connection (replica set) |
 | `JWT_ADMIN_SECRET`, `JWT_PAY_SECRET` | Separate signing secrets |
 | `OTP_HMAC_SECRET` | Hashes OTPs |
 | `TWO_FACTOR_ENC_KEY` | Encrypts TOTP secrets |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay |
-| `SMS_PROVIDER` | `mock` for now (the APITXT adapter is added in a later task) |
-| `OTP_CHANNEL` | `sms` or `whatsapp`, default `sms` |
+| `WHATSAPP_PROVIDER` | `mock` in local dev, `fast2sms` in production |
+| `FAST2SMS_API_KEY` | Fast2SMS API key for WhatsApp Business API (required when `WHATSAPP_PROVIDER=fast2sms`) |
+| `FAST2SMS_WHATSAPP_OTP_MESSAGE_ID` | Approved Fast2SMS WhatsApp template `message_id` for OTP verification (required when `WHATSAPP_PROVIDER=fast2sms`) |
+| `FAST2SMS_WHATSAPP_PHONE_NUMBER_ID` | Optional Fast2SMS WhatsApp Business Phone Number ID (sent if set) |
 | `OTP_EXPIRY_MINUTES` | default `5` |
 | `OTP_MAX_ATTEMPTS` | default `5` |
 | `OTP_RESEND_COOLDOWN_SECONDS` | default `60` |
@@ -472,6 +479,7 @@ A SuperAdmin cannot deactivate or demote themselves, and the last active SuperAd
 | `SUPPORT_EMAIL` | Support contact shown to customers |
 | `APP_BASE_URL` | Public URL, for example `https://xyz.in` |
 | `CORS_ORIGINS` | Optional comma-separated list of allowed frontend origins (for example `https://pay.xyz.in,https://admin.xyz.in`) |
+| `TRUST_PROXY_PRIVATE` | Set `true` behind PaaS reverse proxies such as Render (`false` behind local Nginx) |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | First SuperAdmin, used by the seed script only |
 | `RATE_LIMIT_*` | Optional overrides for section 3 |
 
