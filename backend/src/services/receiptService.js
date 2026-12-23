@@ -9,15 +9,15 @@ const LOGO_PATH = path.resolve(import.meta.dirname, '../assets/logo-512.png');
 const LOGO_ERROR_LOG_INTERVAL_MS = 60_000;
 
 const COLORS = {
-  ink: '#0F1B3D',
-  muted: '#55627A',
-  primary: '#0A2C8F',
-  accent: '#D9A520',
-  accentSoft: '#FBF3DC',
-  bg: '#F4F6FA',
+  ink: '#111111',
+  body: '#1F2937',
+  muted: '#4B5563',
+  border: '#D1D5DB',
+  rowBorder: '#E5E7EB',
+  ruleDark: '#111111',
+  tint: '#F3F4F6',
   surface: '#FFFFFF',
-  border: '#DCE1EA',
-  paid: '#177245',
+  paid: '#157347',
   paidBg: '#E6F4EC'
 };
 
@@ -174,40 +174,41 @@ async function resolveCustomerDetails(payment) {
 
 function drawTableHeader(doc, y) {
   const headers = [
-    { text: 'Month', x: 52, width: 72, align: 'left' },
-    { text: 'Due date', x: 124, width: 88, align: 'left' },
-    { text: 'EMI', x: 212, width: 84, align: 'right' },
-    { text: 'Late charges', x: 296, width: 86, align: 'right' },
-    { text: 'GST', x: 382, width: 72, align: 'right' },
-    { text: 'Line total', x: 454, width: 89, align: 'right' }
+    { text: 'Month', x: 54, width: 72, align: 'left' },
+    { text: 'Due Date', x: 126, width: 88, align: 'left' },
+    { text: 'EMI', x: 214, width: 82, align: 'right' },
+    { text: 'Late Charges', x: 296, width: 86, align: 'right' },
+    { text: 'GST', x: 382, width: 70, align: 'right' },
+    { text: 'Line Total', x: 452, width: 89, align: 'right' }
   ];
 
+  const headerHeight = 28;
   doc.save();
-  doc.rect(PAGE_LEFT, y, CONTENT_WIDTH, 24).fill(COLORS.bg);
+  doc.rect(PAGE_LEFT, y, CONTENT_WIDTH, headerHeight).fill(COLORS.tint);
   doc
     .moveTo(PAGE_LEFT, y)
     .lineTo(PAGE_RIGHT, y)
     .lineWidth(0.75)
-    .strokeColor(COLORS.border)
+    .strokeColor(COLORS.ruleDark)
     .stroke();
   doc
-    .moveTo(PAGE_LEFT, y + 24)
-    .lineTo(PAGE_RIGHT, y + 24)
+    .moveTo(PAGE_LEFT, y + headerHeight)
+    .lineTo(PAGE_RIGHT, y + headerHeight)
     .lineWidth(0.75)
-    .strokeColor(COLORS.border)
+    .strokeColor(COLORS.ruleDark)
     .stroke();
   doc.restore();
 
-  doc.fontSize(8).font('Helvetica-Bold').fillColor(COLORS.muted);
+  doc.fontSize(9).font('Helvetica-Bold').fillColor(COLORS.ink);
   for (const col of headers) {
-    doc.text(col.text, col.x, y + 8, {
+    doc.text(col.text, col.x, y + 9, {
       width: col.width,
       align: col.align,
       lineBreak: false
     });
   }
 
-  return y + 24;
+  return y + headerHeight;
 }
 
 export async function buildReceiptPdf(payment) {
@@ -232,8 +233,8 @@ export async function buildReceiptPdf(payment) {
       const companyAddress = env.COMPANY_ADDRESS || '';
       const companyGstin = env.COMPANY_GSTIN || '';
 
-      const headerTop = 40;
-      const logoSize = 62;
+      const headerTop = 44;
+      const logoSize = 54;
       if (logoBuffer) {
         doc.image(logoBuffer, PAGE_LEFT, headerTop, { fit: [logoSize, logoSize] });
       }
@@ -241,51 +242,51 @@ export async function buildReceiptPdf(payment) {
       const textX = logoBuffer ? PAGE_LEFT + logoSize + 14 : PAGE_LEFT;
       const textWidth = PAGE_RIGHT - textX;
 
-      doc.fontSize(14).font('Helvetica-Bold').fillColor(COLORS.ink).text(legalName, textX, headerTop + 2, {
+      doc.fontSize(14.5).font('Helvetica-Bold').fillColor(COLORS.ink).text(legalName, textX, headerTop + 2, {
         width: textWidth,
         align: 'left'
       });
-      let textY = doc.y + 3;
+      let textY = doc.y + 4;
 
       if (companyAddress) {
-        doc.fontSize(8.5).font('Helvetica').fillColor(COLORS.muted).text(companyAddress, textX, textY, {
+        doc.fontSize(9).font('Helvetica').fillColor(COLORS.muted).text(companyAddress, textX, textY, {
           width: textWidth,
           align: 'left',
-          lineGap: 1.5
+          lineGap: 2
         });
-        textY = doc.y + 2;
+        textY = doc.y + 3;
       }
 
       if (companyGstin) {
-        doc.fontSize(8.5).font('Helvetica').fillColor(COLORS.muted).text(`GSTIN: ${companyGstin}`, textX, textY, {
+        doc.fontSize(9).font('Helvetica').fillColor(COLORS.muted).text(`GSTIN: ${companyGstin}`, textX, textY, {
           width: textWidth,
           align: 'left'
         });
         textY = doc.y;
       }
 
-      const dividerY = Math.max(textY, logoBuffer ? headerTop + logoSize : headerTop) + 14;
+      const dividerY = Math.max(textY, logoBuffer ? headerTop + logoSize : headerTop) + 16;
       doc
         .moveTo(PAGE_LEFT, dividerY)
         .lineTo(PAGE_RIGHT, dividerY)
-        .lineWidth(2)
-        .strokeColor(COLORS.accent)
+        .lineWidth(1)
+        .strokeColor(COLORS.ruleDark)
         .stroke();
 
       let cursorY = dividerY + 18;
 
-      doc.fontSize(18).font('Helvetica-Bold').fillColor(COLORS.ink).text('Payment receipt', PAGE_LEFT, cursorY, {
+      doc.fontSize(14).font('Helvetica-Bold').fillColor(COLORS.ink).text('Payment Receipt', PAGE_LEFT, cursorY + 1, {
         width: 300,
         align: 'left'
       });
 
-      const badgeWidth = 52;
-      const badgeHeight = 20;
+      const badgeWidth = 56;
+      const badgeHeight = 22;
       const badgeX = PAGE_RIGHT - badgeWidth;
       doc.save();
-      doc.roundedRect(badgeX, cursorY + 1, badgeWidth, badgeHeight, 4).fill(COLORS.paidBg);
+      doc.roundedRect(badgeX, cursorY - 1, badgeWidth, badgeHeight, 4).fill(COLORS.paidBg);
       doc.restore();
-      doc.fontSize(8.5).font('Helvetica-Bold').fillColor(COLORS.paid).text('PAID', badgeX, cursorY + 6, {
+      doc.fontSize(9).font('Helvetica-Bold').fillColor(COLORS.paid).text('PAID', badgeX, cursorY + 6, {
         width: badgeWidth,
         align: 'center',
         lineBreak: false
@@ -294,62 +295,69 @@ export async function buildReceiptPdf(payment) {
       cursorY += 32;
 
       const leftPairs = [
-        ['Receipt number', payment.receiptNo || '-'],
-        ['Customer name', customerName],
-        ['Loan number', payment.loanNumber || '-'],
-        ['Registered mobile', maskedPhone]
+        ['Receipt Number', payment.receiptNo || '-'],
+        ['Customer Name', customerName],
+        ['Loan Number', payment.loanNumber || '-'],
+        ['Registered Mobile', maskedPhone]
       ];
       const rightPairs = [
-        ['Paid date', formatDateIst(payment.paidAt)],
-        ['Payment method', formatPaymentMethod(payment.method)],
+        ['Paid Date', formatDateIst(payment.paidAt)],
+        ['Payment Mode', formatPaymentMethod(payment.method)],
         ['Payment ID', payment.paymentId || '-'],
         ['Order ID', payment.orderId || '-']
       ];
 
-      const cardPaddingX = 14;
-      const cardPaddingY = 12;
-      const rowStep = 30;
-      const cardHeight = cardPaddingY * 2 + leftPairs.length * rowStep - 6;
+      const cardPaddingX = 16;
+      const cardPaddingY = 14;
+      const rowStep = 36;
+      const cardHeight = cardPaddingY * 2 + leftPairs.length * rowStep - 8;
+      const midX = PAGE_LEFT + Math.floor(CONTENT_WIDTH / 2);
 
       doc.save();
       doc
-        .roundedRect(PAGE_LEFT, cursorY, CONTENT_WIDTH, cardHeight, 6)
-        .fillAndStroke(COLORS.bg, COLORS.border);
+        .roundedRect(PAGE_LEFT, cursorY, CONTENT_WIDTH, cardHeight, 4)
+        .fillAndStroke(COLORS.surface, COLORS.border);
+      doc
+        .moveTo(midX, cursorY + 10)
+        .lineTo(midX, cursorY + cardHeight - 10)
+        .lineWidth(0.5)
+        .strokeColor(COLORS.rowBorder)
+        .stroke();
       doc.restore();
 
       const col1X = PAGE_LEFT + cardPaddingX;
-      const col2X = PAGE_LEFT + Math.floor(CONTENT_WIDTH / 2) + 10;
-      const colWidth = Math.floor(CONTENT_WIDTH / 2) - cardPaddingX - 14;
+      const col2X = midX + cardPaddingX;
+      const colWidth = Math.floor(CONTENT_WIDTH / 2) - cardPaddingX * 2;
 
       for (let i = 0; i < leftPairs.length; i += 1) {
         const y = cursorY + cardPaddingY + i * rowStep;
         const [lLabel, lValue] = leftPairs[i];
         const [rLabel, rValue] = rightPairs[i];
 
-        doc.fontSize(7.5).font('Helvetica').fillColor(COLORS.muted).text(lLabel, col1X, y, {
+        doc.fontSize(8.5).font('Helvetica').fillColor(COLORS.muted).text(lLabel, col1X, y, {
           width: colWidth,
           lineBreak: false
         });
-        doc.fontSize(9.5).font('Helvetica-Bold').fillColor(COLORS.ink).text(lValue, col1X, y + 10, {
+        doc.fontSize(10).font('Helvetica-Bold').fillColor(COLORS.ink).text(lValue, col1X, y + 12, {
           width: colWidth,
           ellipsis: true,
           lineBreak: false
         });
 
-        doc.fontSize(7.5).font('Helvetica').fillColor(COLORS.muted).text(rLabel, col2X, y, {
+        doc.fontSize(8.5).font('Helvetica').fillColor(COLORS.muted).text(rLabel, col2X, y, {
           width: colWidth,
           lineBreak: false
         });
-        doc.fontSize(9.5).font('Helvetica-Bold').fillColor(COLORS.ink).text(rValue, col2X, y + 10, {
+        doc.fontSize(10).font('Helvetica-Bold').fillColor(COLORS.ink).text(rValue, col2X, y + 12, {
           width: colWidth,
           ellipsis: true,
           lineBreak: false
         });
       }
 
-      cursorY += cardHeight + 22;
+      cursorY += cardHeight + 24;
 
-      doc.fontSize(11).font('Helvetica-Bold').fillColor(COLORS.ink).text('EMI breakdown', PAGE_LEFT, cursorY);
+      doc.fontSize(11).font('Helvetica-Bold').fillColor(COLORS.ink).text('EMI Breakdown', PAGE_LEFT, cursorY);
       cursorY += 18;
 
       cursorY = drawTableHeader(doc, cursorY);
@@ -359,18 +367,25 @@ export async function buildReceiptPdf(payment) {
           ? payment.breakdown.items
           : [];
       let grandTotal = 0;
+      const dataRowHeight = 28;
 
       if (items.length === 0) {
-        doc.fontSize(9).font('Helvetica').fillColor(COLORS.muted).text(
+        doc.fontSize(9.5).font('Helvetica').fillColor(COLORS.muted).text(
           'No EMI lines recorded',
-          52,
-          cursorY + 8,
-          { width: CONTENT_WIDTH - 16, align: 'left' }
+          54,
+          cursorY + 9,
+          { width: CONTENT_WIDTH - 20, align: 'left' }
         );
-        cursorY += 24;
+        cursorY += dataRowHeight;
+        doc
+          .moveTo(PAGE_LEFT, cursorY)
+          .lineTo(PAGE_RIGHT, cursorY)
+          .lineWidth(0.75)
+          .strokeColor(COLORS.border)
+          .stroke();
       } else {
         for (let idx = 0; idx < items.length; idx += 1) {
-          if (cursorY + 26 > PAGE_BOTTOM_LIMIT) {
+          if (cursorY + dataRowHeight + 2 > PAGE_BOTTOM_LIMIT) {
             doc.addPage();
             cursorY = drawTableHeader(doc, 48);
           }
@@ -380,71 +395,81 @@ export async function buildReceiptPdf(payment) {
           grandTotal += rowTotal;
 
           const cells = [
-            { text: formatBillingMonth(item.month), x: 52, width: 72, align: 'left', bold: false },
-            { text: formatCalendarDate(item.dueDate), x: 124, width: 88, align: 'left', bold: false },
-            { text: formatRupees(item.emi || 0), x: 212, width: 84, align: 'right', bold: false },
+            { text: formatBillingMonth(item.month), x: 54, width: 72, align: 'left', bold: false },
+            { text: formatCalendarDate(item.dueDate), x: 126, width: 88, align: 'left', bold: false },
+            { text: formatRupees(item.emi || 0), x: 214, width: 82, align: 'right', bold: false },
             { text: formatRupees(item.charges || 0), x: 296, width: 86, align: 'right', bold: false },
-            { text: formatRupees(item.gst || 0), x: 382, width: 72, align: 'right', bold: false },
-            { text: formatRupees(rowTotal), x: 454, width: 89, align: 'right', bold: true }
+            { text: formatRupees(item.gst || 0), x: 382, width: 70, align: 'right', bold: false },
+            { text: formatRupees(rowTotal), x: 452, width: 89, align: 'right', bold: true }
           ];
 
           for (const cell of cells) {
             doc
-              .fontSize(8.5)
+              .fontSize(9.5)
               .font(cell.bold ? 'Helvetica-Bold' : 'Helvetica')
-              .fillColor(COLORS.ink)
-              .text(cell.text, cell.x, cursorY + 8, {
+              .fillColor(cell.bold ? COLORS.ink : COLORS.body)
+              .text(cell.text, cell.x, cursorY + 9, {
                 width: cell.width,
                 align: cell.align,
                 lineBreak: false
               });
           }
 
-          cursorY += 24;
+          cursorY += dataRowHeight;
           doc
             .moveTo(PAGE_LEFT, cursorY)
             .lineTo(PAGE_RIGHT, cursorY)
-            .lineWidth(0.5)
-            .strokeColor(COLORS.border)
+            .lineWidth(idx === items.length - 1 ? 0.75 : 0.5)
+            .strokeColor(idx === items.length - 1 ? COLORS.border : COLORS.rowBorder)
             .stroke();
         }
       }
 
-      if (cursorY + 95 > PAGE_BOTTOM_LIMIT) {
+      if (cursorY + 100 > PAGE_BOTTOM_LIMIT) {
         doc.addPage();
         cursorY = 56;
       }
 
-      cursorY += 16;
+      cursorY += 18;
 
       const totalPaid = payment.breakdown?.total ?? grandTotal;
-      const totalBoxWidth = 256;
-      const totalBoxHeight = 34;
+      const totalBoxWidth = 248;
+      const totalBoxHeight = 36;
       const totalBoxX = PAGE_RIGHT - totalBoxWidth;
 
       doc.save();
+      doc.rect(totalBoxX, cursorY, totalBoxWidth, totalBoxHeight).fill(COLORS.tint);
       doc
-        .roundedRect(totalBoxX, cursorY, totalBoxWidth, totalBoxHeight, 5)
-        .fillAndStroke(COLORS.accentSoft, COLORS.accent);
+        .moveTo(totalBoxX, cursorY)
+        .lineTo(PAGE_RIGHT, cursorY)
+        .lineWidth(0.75)
+        .strokeColor(COLORS.ruleDark)
+        .stroke();
+      doc
+        .moveTo(totalBoxX, cursorY + totalBoxHeight)
+        .lineTo(PAGE_RIGHT, cursorY + totalBoxHeight)
+        .lineWidth(1.25)
+        .strokeColor(COLORS.ruleDark)
+        .stroke();
       doc.restore();
 
-      doc.fontSize(10.5).font('Helvetica-Bold').fillColor(COLORS.ink).text('Total paid', totalBoxX + 12, cursorY + 11, {
+      doc.fontSize(10.5).font('Helvetica-Bold').fillColor(COLORS.ink).text('Total Paid', totalBoxX + 12, cursorY + 12, {
         width: 96,
         align: 'left',
         lineBreak: false
       });
 
       doc
-        .fontSize(11.5)
+        .fontSize(12)
         .font('Helvetica-Bold')
-        .fillColor(COLORS.primary)
-        .text(formatRupees(totalPaid), totalBoxX + 110, cursorY + 10, {
-          width: totalBoxWidth - 122,
+        .fillColor(COLORS.ink)
+        .text(formatRupees(totalPaid), totalBoxX + 108, cursorY + 11, {
+          width: totalBoxWidth - 120,
           align: 'right',
           lineBreak: false
         });
 
-      cursorY += totalBoxHeight + 28;
+      cursorY += totalBoxHeight + 32;
 
       doc
         .moveTo(PAGE_LEFT, cursorY)
@@ -453,10 +478,10 @@ export async function buildReceiptPdf(payment) {
         .strokeColor(COLORS.border)
         .stroke();
 
-      cursorY += 12;
+      cursorY += 14;
 
-      doc.fontSize(8).font('Helvetica').fillColor(COLORS.muted).text(
-        'This is a computer-generated receipt and does not need a signature.',
+      doc.fontSize(8.5).font('Helvetica').fillColor(COLORS.muted).text(
+        'This is a computer-generated receipt and does not require a signature.',
         PAGE_LEFT,
         cursorY,
         { width: CONTENT_WIDTH, align: 'center' }

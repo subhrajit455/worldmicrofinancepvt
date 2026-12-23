@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Customer } from '../models/Customer.js';
 import { MonthlyEmi } from '../models/MonthlyEmi.js';
 import { OtpSession } from '../models/OtpSession.js';
+import { Payment } from '../models/Payment.js';
 import { AppError } from '../utils/appError.js';
 import { sendMessage } from './messaging/index.js';
 import { env } from '../config/env.js';
@@ -26,18 +27,27 @@ function compareOtp(otp, hash) {
   return crypto.timingSafeEqual(Buffer.from(computed), Buffer.from(hash));
 }
 
-async function findActiveCustomerWithFailedEmi(loanNumber) {
+async function findEligibleCustomer(loanNumber) {
   const customer = await Customer.findOne({ loanNumber, isActive: true }).lean();
   if (!customer) {
     throw new AppError(404, 'LOAN_NOT_FOUND', 'Invalid or incorrect loan number.');
   }
-  const failedEmi = await MonthlyEmi.findOne({
-    customerId: customer._id,
-    status: 'failed'
-  })
-    .select('_id')
-    .lean();
-  if (!failedEmi) {
+  const [failedEmi, paidPayment] = await Promise.all([
+    MonthlyEmi.findOne({
+      customerId: customer._id,
+      status: 'failed'
+    })
+      .select('_id')
+      .lean(),
+    Payment.findOne({
+      customerId: customer._id,
+      status: 'paid',
+      receiptNo: { $exists: true, $ne: null }
+    })
+      .select('_id')
+      .lean()
+  ]);
+  if (!failedEmi && !paidPayment) {
     throw new AppError(
       400,
       'NO_OVERDUE_EMI',
@@ -64,7 +74,7 @@ export async function generate() {
 }
 
 export async function requestOtp(loanNumber) {
-  const customer = await findActiveCustomerWithFailedEmi(loanNumber);
+  const customer = await findEligibleCustomer(loanNumber);
   if (!customer) {
     return { ok: true };
   }
@@ -152,7 +162,7 @@ export async function verifyOtp(loanNumber, otp) {
     throw new AppError(400, 'INVALID_OTP', INVALID_OTP_MESSAGE);
   }
 
-  const customer = await findActiveCustomerWithFailedEmi(loanNumber);
+  const customer = await findEligibleCustomer(loanNumber);
   if (!customer) {
     throw new AppError(400, 'INVALID_OTP', INVALID_OTP_MESSAGE);
   }

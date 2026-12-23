@@ -69,7 +69,7 @@ Response 200
 Failures
 - `400 VALIDATION_ERROR` for invalid loan number format.
 - `404 LOAN_NOT_FOUND` ("Invalid or incorrect loan number.") if the loan does not exist or is inactive.
-- `400 NO_OVERDUE_EMI` ("No overdue EMI found for this loan number.") if the active loan has no failed EMIs.
+- `400 NO_OVERDUE_EMI` ("No overdue EMI found for this loan number.") if the active loan has neither failed EMIs nor any paid receipt.
 - `429 RATE_LIMITED` when lookup limits are exceeded.
 
 ### POST `/pay/verify-otp`
@@ -101,13 +101,16 @@ Response 200
       { "emiId": "…", "month": "2026-11", "dueDate": "2026-11-05", "emi": 534000, "lateDays": 43, "charges": 215000, "gst": 38700, "total": 787700 }
     ],
     "totals": { "emi": 534000, "charges": 215000, "gst": 38700, "total": 787700 },
+    "paidPayments": [
+      { "paymentId": "pay_Nx123", "receiptNo": "RCP-2026-000001", "paidAt": "2026-12-18T10:30:00.000Z", "amount": 534000, "months": ["2026-10"] }
+    ],
     "currency": "INR",
     "asOf": "2026-12-18",
     "sessionExpiresAt": "2026-12-18T10:45:00.000Z"
   }
 }
 ```
-Returns 400 `NOT_ELIGIBLE` if the loan no longer has a failed EMI (for example an admin marked it Paid).
+Returns 400 `NOT_ELIGIBLE` if the loan has neither a failed EMI nor any paid receipt.
 
 ### POST `/pay/logout`
 Requires `pay_session`. Clears the `pay_session` cookie.

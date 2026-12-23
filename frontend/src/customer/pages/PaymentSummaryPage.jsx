@@ -20,6 +20,8 @@ export function PaymentSummaryPage() {
   const [error, setError] = useState('');
   const [amountChangedNotice, setAmountChangedNotice] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [downloadingPaymentId, setDownloadingPaymentId] = useState('');
+  const [receiptError, setReceiptError] = useState('');
 
   const fetchSummary = useCallback(async () => {
     setLoading(true);
@@ -158,7 +160,126 @@ export function PaymentSummaryPage() {
     );
   }
 
-  const { maskedName, loanNumber, maskedPhone, items, totals, asOf, sessionExpiresAt } = data;
+  const {
+    maskedName,
+    loanNumber,
+    maskedPhone,
+    items,
+    totals,
+    paidPayments = [],
+    asOf,
+    sessionExpiresAt
+  } = data;
+
+  async function handleDownloadReceipt(payment) {
+    setDownloadingPaymentId(payment.paymentId);
+    setReceiptError('');
+    try {
+      await payService.downloadReceipt(payment.paymentId, payment.receiptNo);
+    } catch (err) {
+      setReceiptError(
+        err?.message || 'Unable to download receipt. Please try again.'
+      );
+    } finally {
+      setDownloadingPaymentId('');
+    }
+  }
+
+  if (items.length === 0) {
+    return (
+      <div className="mx-auto max-w-[480px] flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-[24px] font-semibold text-ink">Payment receipts</h1>
+          <p className="text-[15px] text-text-muted">
+            No overdue EMI is due right now. You can download your past payment receipts below.
+          </p>
+        </div>
+
+        <div className="rounded-base border border-border bg-surface p-4">
+          <div className="flex justify-between items-baseline mb-3">
+            <span className="text-[14px] text-text-muted">Name</span>
+            <span className="text-[14px] text-ink">{maskedName}</span>
+          </div>
+          <div className="flex justify-between items-baseline mb-3">
+            <span className="text-[14px] text-text-muted">Loan number</span>
+            <span className="text-[14px] font-mono text-ink">{loanNumber}</span>
+          </div>
+          <div className="flex justify-between items-baseline">
+            <span className="text-[14px] text-text-muted">Registered mobile</span>
+            <span className="text-[14px] text-ink">{maskedPhone}</span>
+          </div>
+        </div>
+
+        {receiptError && (
+          <div
+            role="alert"
+            className="rounded-base border border-failed bg-failed-bg px-3 py-2 text-[13px] text-failed"
+          >
+            {receiptError}
+          </div>
+        )}
+
+        {paidPayments.length > 0 ? (
+          <div className="flex flex-col gap-3">
+            {paidPayments.map((payment) => (
+              <div
+                key={payment.paymentId}
+                className="rounded-base border border-border bg-surface p-4 flex flex-col gap-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-mono text-[14px] font-semibold text-ink">
+                      {payment.receiptNo}
+                    </p>
+                    {payment.paidAt && (
+                      <p className="text-[12px] text-text-muted">
+                        Paid {formatDate(payment.paidAt)}
+                      </p>
+                    )}
+                    {payment.months?.length > 0 && (
+                      <p className="mt-1 text-[13px] text-text-muted">
+                        {payment.months.map((m) => formatMonth(m)).join(', ')}
+                      </p>
+                    )}
+                  </div>
+                  <span className="font-mono text-[16px] font-semibold tabular-nums text-paid">
+                    {formatPaise(payment.amount)}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="customer"
+                  loading={downloadingPaymentId === payment.paymentId}
+                  disabled={Boolean(downloadingPaymentId)}
+                  fullWidth
+                  onClick={() => handleDownloadReceipt(payment)}
+                >
+                  Download receipt
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-base border border-border bg-surface p-4 text-[14px] text-text-muted">
+            No overdue payment or receipt found for this loan.
+          </div>
+        )}
+
+        <div className="pt-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="customer"
+            fullWidth
+            onClick={handleStartOver}
+          >
+            Back to start
+          </Button>
+        </div>
+      </div>
+    );
+  }
   const showMonthTotal = items.length > 1;
   const formattedTotal = formatPaise(totals.total);
   const totalSizeClass =
@@ -292,6 +413,46 @@ export function PaymentSummaryPage() {
           Start over
         </button>
       </div>
+
+      {paidPayments.length > 0 && (
+        <div className="mt-6 flex flex-col gap-2.5 border-t border-border pt-4 pb-6 sm:pb-0">
+          <p className="text-[14px] font-semibold text-ink">Previous receipts</p>
+          {receiptError && (
+            <div
+              role="alert"
+              className="rounded-base border border-failed bg-failed-bg px-3 py-2 text-[13px] text-failed"
+            >
+              {receiptError}
+            </div>
+          )}
+          {paidPayments.map((payment) => (
+            <div
+              key={payment.paymentId}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-base border border-border bg-surface p-3"
+            >
+              <div className="min-w-0">
+                <p className="font-mono text-[13px] font-semibold text-ink">
+                  {payment.receiptNo}
+                </p>
+                <p className="text-[12px] text-text-muted">
+                  {payment.paidAt ? formatDate(payment.paidAt) : '-'} ·{' '}
+                  {formatPaise(payment.amount)}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="admin"
+                loading={downloadingPaymentId === payment.paymentId}
+                disabled={Boolean(downloadingPaymentId)}
+                onClick={() => handleDownloadReceipt(payment)}
+              >
+                Download receipt
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="fixed bottom-0 left-0 right-0 sm:hidden z-[50]">
         <div

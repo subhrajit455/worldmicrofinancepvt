@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { createHmac } from 'node:crypto';
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import https from 'node:https';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MongoClient } from '../../backend/node_modules/mongodb/lib/index.js';
 
@@ -10,6 +11,9 @@ const BACKEND_ENV = join(REPO_ROOT, 'backend', '.env');
 
 function parseEnv(path) {
   const env = {};
+  if (!existsSync(path)) {
+    return env;
+  }
   const text = readFileSync(path, 'utf8');
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -96,13 +100,15 @@ function buildEvent({ event, orderId, paymentId, amount, eventId }) {
   return { id: eventId, event, payload };
 }
 
-function postWebhook(body, signature, eventId, port) {
+function postWebhook(body, signature, eventId, targetUrl) {
+  const parsed = new URL(targetUrl);
+  const transport = parsed.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
-    const req = http.request(
+    const req = transport.request(
       {
-        hostname: '127.0.0.1',
-        port,
-        path: '/api/webhooks/razorpay',
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        path: `${parsed.pathname}${parsed.search}`,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -140,9 +146,9 @@ async function main() {
   const paymentId = args.paymentId || randomId('pay');
 
   const env = parseEnv(BACKEND_ENV);
-  const secret = env.RAZORPAY_WEBHOOK_SECRET;
+  const secret = args.secret || env.RAZORPAY_WEBHOOK_SECRET;
   if (!secret) {
-    console.error('Error: RAZORPAY_WEBHOOK_SECRET not found in backend/.env');
+    console.error('Error: RAZORPAY_WEBHOOK_SECRET not found in backend/.env (or pass --secret)');
     process.exit(2);
   }
 
@@ -163,12 +169,13 @@ async function main() {
     signature = createHmac('sha256', secret).update(body).digest('hex');
   }
 
-  const res = await postWebhook(
-    body,
-    signature,
-    eventId,
-    args.port ? Number(args.port) : Number(env.PORT || 5000)
-  );
+  const port = args.port ? Number(args.port) : Number(env.PORT || 5000);
+  const baseUrl = (args.url || `http://127.0.0.1:${port}`).replace(/\/+$/, '');
+  const targetUrl = baseUrl.endsWith('/api/webhooks/razorpay')
+    ? baseUrl
+    : `${baseUrl}/api/webhooks/razorpay`;
+
+  const res = await postWebhook(body, signature, eventId, targetUrl);
   let json;
   try {
     json = JSON.parse(res.body);

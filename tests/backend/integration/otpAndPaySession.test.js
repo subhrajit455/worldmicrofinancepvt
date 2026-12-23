@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { OtpSession } from '../../../backend/src/models/OtpSession.js';
+import { Payment } from '../../../backend/src/models/Payment.js';
 
 const { sendMock } = vi.hoisted(() => ({
   sendMock: vi.fn(async () => ({ ok: true, providerMessageId: 'mock_msg_1' }))
@@ -238,5 +239,99 @@ describe('OTP lookup, verification, rate limits, pay_session, and summary parity
 
     expect(paySummary.body.data.totals).toEqual(adminBreakdown.body.data.totals);
     expect(paySummary.body.data.totals.total).toBe(593000);
+  });
+
+  it('allows a customer with no remaining failed EMIs to log in via OTP to view and download paid receipts, while still blocking create-order', async () => {
+    const app = getTestApp();
+    const cust = await seedCustomer({ loanNumber: 'PAIDRCP1', phone: '9876500099' });
+    const paidEmi = await seedEmi({
+      customer: cust,
+      month: '2026-12',
+      dueDate: new Date('2026-12-05T00:00:00.000Z'),
+      status: 'paid',
+      paidVia: 'razorpay',
+      paidAt: new Date('2026-12-18T05:30:00.000Z')
+    });
+
+    await Payment.create({
+      customerId: cust._id,
+      loanNumber: cust.loanNumber,
+      orderId: 'order_PaidRcp01',
+      paymentId: 'pay_PaidRcp01',
+      receiptNo: 'RCP-2026-000777',
+      emiIds: [paidEmi._id],
+      currency: 'INR',
+      status: 'paid',
+      method: 'upi',
+      paidAt: new Date('2026-12-18T05:30:00.000Z'),
+      breakdown: {
+        emi: 534000,
+        lateDays: 0,
+        charges: 0,
+        gst: 0,
+        total: 534000,
+        items: [
+          {
+            emiId: paidEmi._id,
+            month: '2026-12',
+            dueDate: '2026-12-05',
+            emi: 534000,
+            lateDays: 0,
+            charges: 0,
+            gst: 0,
+            total: 534000
+          }
+        ]
+      }
+    });
+
+    const lookup = await request(app)
+      .post('/api/pay/lookup')
+      .set('X-Real-IP', '198.51.100.90')
+      .send({ loanNumber: 'PAIDRCP1' });
+    expect(lookup.status).toBe(200);
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    const otp = sendMock.mock.calls[0][0].variables.otp;
+
+    const verify = await request(app)
+      .post('/api/pay/verify-otp')
+      .set('X-Real-IP', '198.51.100.91')
+      .send({ loanNumber: 'PAIDRCP1', otp });
+    expect(verify.status).toBe(200);
+    const payCookies = verify.headers['set-cookie'];
+
+    const summaryRes = await request(app)
+      .get('/api/pay/summary')
+      .set('Cookie', payCookies);
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.body.data.items).toEqual([]);
+    expect(summaryRes.body.data.totals.total).toBe(0);
+    expect(summaryRes.body.data.paidPayments).toHaveLength(1);
+    expect(summaryRes.body.data.paidPayments[0]).toMatchObject({
+      paymentId: 'pay_PaidRcp01',
+      receiptNo: 'RCP-2026-000777',
+      amount: 534000,
+      months: ['2026-12']
+    });
+
+    const orderAttempt = await request(app)
+      .post('/api/pay/create-order')
+      .set('Cookie', payCookies)
+      .send({});
+    expect(orderAttempt.status).toBe(400);
+    expect(orderAttempt.body.error.code).toBe('NOT_ELIGIBLE');
+
+    const receiptRes = await request(app)
+      .get('/api/pay/receipt/pay_PaidRcp01')
+      .set('Cookie', payCookies)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(receiptRes.status).toBe(200);
+    expect(receiptRes.headers['content-type']).toMatch(/application\/pdf/);
+    expect(receiptRes.body.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   });
 });

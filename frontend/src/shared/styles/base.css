@@ -70,25 +70,6 @@
   color-scheme: light;
 }
 
-@media (max-width: 640px) {
-  .razorpay-container {
-    position: fixed !important;
-    inset: 0 !important;
-    width: 100% !important;
-    height: 100% !important;
-    max-width: 100% !important;
-  }
-
-  .razorpay-checkout-frame {
-    width: 100% !important;
-    min-width: 100% !important;
-    max-width: 100% !important;
-    height: 100% !important;
-    min-height: 100% !important;
-    max-height: 100dvh !important;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
